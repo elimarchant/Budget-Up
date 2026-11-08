@@ -41,6 +41,14 @@ export async function hashPassword(password, saltB64) {
   return { hash: b64(bits), salt: b64(salt) };
 }
 
+/** Random 6-digit one-time code, e.g. "042917". */
+export function randomOtp() {
+  return String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
+}
+
+/** What we store instead of the code itself (tied to the user so codes can't be swapped). */
+export const otpHash = (userId, code) => sha256Hex(`${userId}:${code}`);
+
 export function safeEqual(a, b) {
   if (a.length !== b.length) return false;
   let diff = 0;
@@ -85,9 +93,12 @@ export function oneOf(v, allowed, field = 'value') {
   return v;
 }
 
-export function validEmail(v) {
+export function validEmail(v, { required = false } = {}) {
   const s = str(v, { max: 254, field: 'Email' });
-  if (!s) return '';
+  if (!s) {
+    if (required) throw new HttpError(400, 'Email is required (it is used to recover your password)');
+    return '';
+  }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) throw new HttpError(400, 'That email address does not look right');
   return s;
 }

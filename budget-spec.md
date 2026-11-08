@@ -28,16 +28,28 @@ This document records everything requested, followed by the decisions made where
 ## 3. Accounts & sign-in
 
 - Sign up and log in with **username + password**.
-- Signup also takes a display name (used in "Hey Eli") and an **optional email** (used for the monthly summary).
+- Signup also takes a display name (used in "Hey Eli") and a **required email** (used for the monthly summary and for password recovery). The email must look valid and cannot be removed later (it can be changed).
 - A user stays signed in on the same device until they choose **Log out**.
 - Passwords are stored only as salted PBKDF2-SHA256 hashes. Repeated failed logins are rate-limited.
 - Changing the password signs out the user's other devices.
+
+### 3.1 Forgot password (email one-time code)
+
+Nobody is permanently locked out. Costs nothing: it reuses the existing Gmail SMTP sender (§12) and adds no new service.
+
+1. On the log-in screen, **Forgot password?** asks for the **username or email**.
+2. If an account matches, a **6-digit one-time code (OTP)** is emailed to the address on file. The screen always shows the same neutral message ("If that account exists, we've sent a code"), so it can't be used to discover which usernames/emails exist.
+3. The user enters the code and chooses a **new password** (8+ characters) on the same reset page.
+4. The code is **valid for 15 minutes**, **single use**, and locked after **5 wrong tries** (request a new one). A new code can be requested at most once per minute and 5 times per hour per account. Only a hash of the code is stored.
+5. A successful reset **signs out every device** of that user, clears any login lockout, and logs the user in on the current device.
+6. The old password is never emailed or recoverable (passwords are stored only as hashes, and emailing a password would be insecure).
+7. Accounts created before email became required that have no email cannot use this until they add one in Settings → Account. They are asked to add one the next time they open Account.
 
 ## 4. Budgets ("ledgers") and sharing
 
 A user can belong to **several completely separate budgets**, for example *"Eli's family"* and *"Parents"*. Each has its own entries, categories, defaults and maaser.
 
-- **Top-right of every screen**: `Hey Eli` with the **current budget's name** beneath it. Tapping it lists every budget the user can access and lets them switch, or create a new one.
+- **Top-right of every screen**: `Hey Eli` with the **current budget's name** beneath it. The text inside the box is **left-aligned** (the first word starts at the box's left edge, like English text), while the box itself stays at the right of the bar. Tapping it lists every budget the user can access and lets them switch, or create a new one.
 - A new account gets a personal budget named *"<Name>'s budget"* (unless they signed up through an invite link).
 - **Inviting someone**: Settings → Sharing & budgets → *Invite someone* creates a link (valid 14 days) that can be copied or shared with the phone's share sheet.
   - Opening the link **without an account** → the person creates one, and is added to the budget.
@@ -53,11 +65,11 @@ Top bar: menu button (☰), the duck logo + *Budget Up*, and the **Hey <Name> / 
 
 Body:
 
-1. A summary card for the current month: **Income**, **Spent**, **Balance**, color-coded.
+1. A summary card for the current month (the month name only, with no "so far" caption): **Income**, **Spent**, **Balance**, color-coded.
 2. Two big buttons:
    1. **Income** — opens a form: **amount**, optional **comment**, date (defaults to today) → **Save**.
    2. **Expense** — opens a form: **category**, **amount**, optional **comment**, date → **Save**.
-3. A link showing the **מעשר left to give**.
+3. A read-only line showing **מעשר** and the amount left to give (negative when extra has been given). The label is just the Hebrew word **מעשר**, with no English text beside it. It is **not a link**: the מעשר page is reached only from the sidebar.
 4. The latest entries this month (tap one to edit).
 
 On wider screens the sidebar is permanently visible.
@@ -97,13 +109,14 @@ Sidebar → **View**.
 
 ## 9. מעשר — Maaser (charity)
 
-The UI label is **מעשר** (Hebrew), with *Maaser* beside it for clarity.
+The UI label is just **מעשר** (Hebrew) on the Home screen, in the sidebar and as the page title, with no English translation beside it.
 
 - **Maaser owed = 10% of income** over the **last 12 months**.
 - If the budget has existed for **fewer than 12 months**, only the months since it started are counted (e.g. 2 months → just those 2).
 - **Left to give** = owed − charity given. A **Give מעשר** button records an amount (with date and optional comment), which reduces what's left.
 - **Giving extra**: the value is allowed to go **below zero**. The extra is remembered as a credit, so it reduces what's owed in the future instead of being lost.
 - Precisely: `left = 10% × income(window) − given(window) − credit`, where `credit` is surplus from before the window (money given beyond 10% of income back then). Old *unpaid* amounts age out of the 12-month window; old *surplus* never does.
+- **When extra has been given** (left is below zero) the top card changes so the difference is obvious: it turns **green** and says, in big text, **“Nothing to give 💪”**, with **“Extra given: ₪X”** in smaller text beside it. When there is still something owed, the card stays purple and shows **Left to give ₪X**. (The Home screen keeps showing the extra as a negative number.)
 - The page shows the breakdown (income counted, owed, given, extra credit, left) and the list of gifts, which can be removed if entered by mistake.
 
 ## 10. Default (recurring) income and expenses
@@ -137,7 +150,7 @@ Each user with an email address receives the summary of the **previous calendar 
 
 ## 13. Hebrew + English
 
-- The interface is in English, with **מעשר** shown in Hebrew.
+- The interface is in English, with **מעשר** shown in Hebrew (on its own, without an English gloss, on Home and in the sidebar).
 - Direction is handled per piece of text: fixed Hebrew labels use `lang="he"` / `dir="rtl"` in isolated `<bdi>` runs, user-entered text (comments, names, category names) uses `<bdi>`/`dir="auto"`, and amounts are forced left-to-right and isolated. Hebrew and English can therefore sit in the same line without reordering each other or the numbers.
 
 ## 14. Design
@@ -150,7 +163,7 @@ Each user with an email address receives the summary of the **previous calendar 
 
 ## 15. Data model (summary)
 
-`users`, `sessions`, `ledgers`, `members`, `invites`, `categories` (self-referencing `parent_id`), `transactions` (`type` income/expense, integer agorot), `defaults` + `defaults_applied`, `maaser_gives`, `summary_log`. Money is stored as **integer agorot** to avoid floating-point errors.
+`users`, `sessions`, `password_resets` (hashed one-time codes), `ledgers`, `members`, `invites`, `categories` (self-referencing `parent_id`), `transactions` (`type` income/expense, integer agorot), `defaults` + `defaults_applied`, `maaser_gives`, `summary_log`. Money is stored as **integer agorot** to avoid floating-point errors.
 
 ## 16. Security & privacy
 
@@ -164,4 +177,3 @@ Each user with an email address receives the summary of the **previous calendar 
 - Real-time push notifications (the monthly email covers the "end of month summary").
 - Per-category budgets / limits, charts, CSV export, receipts.
 - Multiple currencies.
-- Password reset by email.

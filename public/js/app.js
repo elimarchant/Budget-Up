@@ -16,7 +16,7 @@ const NAV = [
   { href: '#/', key: 'home', ico: '🏠', label: html`Home` },
   { href: '#/view', key: 'view', ico: '📊', label: html`View` },
   { href: '#/history', key: 'history', ico: '✏️', label: html`Edit entries` },
-  { href: '#/maaser', key: 'maaser', ico: '🤲', label: html`<span class="he-label">${HE_MAASER} <small>Maaser</small></span>` },
+  { href: '#/maaser', key: 'maaser', ico: '🤲', label: html`<span class="he-label">${HE_MAASER}</span>` },
   { href: '#/settings', key: 'settings', ico: '⚙️', label: html`Settings` },
 ];
 
@@ -112,12 +112,15 @@ function showAuth(mode = 'login', notice = '') {
       ${mode === 'signup' ? html`<label class="field"><span>Your name</span><input type="text" name="display_name" dir="auto" maxlength="40" autocomplete="given-name" placeholder="e.g. Eli"></label>` : ''}
       <label class="field"><span>Username</span><input type="text" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="30"></label>
       <label class="field"><span>Password${mode === 'signup' ? ' (8+ characters)' : ''}</span><input type="password" name="password" autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}"></label>
-      ${mode === 'signup' ? html`<label class="field"><span>Email (optional — for your monthly summary)</span><input type="email" name="email" autocomplete="email" placeholder="you@example.com"></label>` : ''}
+      ${mode === 'signup' ? html`<label class="field"><span>Email (for your monthly summary and password recovery)</span><input type="email" name="email" autocomplete="email" placeholder="you@example.com"></label>` : ''}
       <button class="btn primary block" type="submit">${mode === 'signup' ? 'Create account' : 'Log in'}</button>
+      ${mode === 'login' ? html`<p style="text-align:center;margin:14px 0 0"><a href="#" id="forgot">Forgot password?</a></p>` : ''}
     </form>
     <p class="muted small" style="text-align:center;margin-top:14px">You’ll stay signed in on this device.</p></div>`);
   app.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => showAuth(b.dataset.mode); });
   const form = app.querySelector('form');
+  const forgot = app.querySelector('#forgot');
+  if (forgot) forgot.onclick = (e) => { e.preventDefault(); showForgot(form.username.value); };
   form.onsubmit = (e) => {
     e.preventDefault();
     const body = { username: form.username.value, password: form.password.value };
@@ -128,6 +131,47 @@ function showAuth(mode = 'login', notice = '') {
       S.user = r.user; S.ledgers = r.ledgers;
       pickInitialLedger(r.joined_ledger);
       if (S.invite) { S.invite = null; S.inviteInfo = null; history.replaceState(null, '', '/'); toast('You joined the budget 🎉'); }
+      location.hash = '#/';
+      startApp();
+    }, form.querySelector('.form-error'));
+  };
+}
+
+// Forgot password: step 1 asks for username/email and emails a 6-digit code; step 2 takes the code + new password.
+function showForgot(identifier = '', step = 1) {
+  render(app, html`<div class="auth">
+    <div class="logo"><img src="/icons/duck.svg" alt="" width="96" height="96"><h1>Budget Up</h1><p>Reset your password</p></div>
+    <form class="card pad" novalidate>
+      <div class="form-error hidden"></div>
+      ${step === 1 ? html`
+        <p class="muted small" style="margin-top:0">Enter your username or email. We’ll email you a 6-digit code.</p>
+        <label class="field"><span>Username or email</span><input type="text" name="identifier" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="254" value="${identifier}"></label>
+        <button class="btn primary block" type="submit">Email me a code</button>`
+      : html`
+        <p class="muted small" style="margin-top:0">If that account exists, we’ve sent a 6-digit code to its email. It expires in 15 minutes.</p>
+        <label class="field"><span>6-digit code</span><input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" dir="ltr"></label>
+        <label class="field"><span>New password (8+ characters)</span><input type="password" name="password" autocomplete="new-password"></label>
+        <button class="btn primary block" type="submit">Set new password</button>
+        <p style="text-align:center;margin:14px 0 0"><a href="#" id="resend">Send a new code</a></p>`}
+      <p style="text-align:center;margin:${step === 1 ? '14px' : '6px'} 0 0"><a href="#" id="back">Back to log in</a></p>
+    </form></div>`);
+  const form = app.querySelector('form');
+  const idOf = () => (step === 1 ? form.identifier.value : identifier).trim();
+  app.querySelector('#back').onclick = (e) => { e.preventDefault(); showAuth('login'); };
+  const resend = app.querySelector('#resend');
+  if (resend) resend.onclick = (e) => { e.preventDefault(); showForgot(identifier, 1); };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    withBusy(form.querySelector('[type=submit]'), async () => {
+      if (step === 1) {
+        await post('/api/forgot', { identifier: idOf() });
+        showForgot(idOf(), 2);
+        return;
+      }
+      const r = await api('POST', '/api/reset', { identifier: identifier, code: form.code.value, password: form.password.value });
+      S.user = r.user; S.ledgers = r.ledgers;
+      pickInitialLedger();
+      toast('Password changed. You are logged in.');
       location.hash = '#/';
       startApp();
     }, form.querySelector('.form-error'));

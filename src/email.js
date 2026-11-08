@@ -87,6 +87,20 @@ export function buildEmail({ name, month, sections }) {
   return { subject: `Your Budget Up summary for ${label}`, html, text: text.join('\n') };
 }
 
+export function buildResetEmail({ name, username, code }) {
+  const html = `<!doctype html><html><body style="margin:0;background:#f4f6fa;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:${C.ink}">
+  <div style="max-width:520px;margin:0 auto;padding:24px 16px">
+    <div style="background:#fff;border-radius:16px;padding:28px 24px;border-top:6px solid ${C.accent}">
+      <div style="font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${C.muted}">Budget Up</div>
+      <h1 style="font-size:22px;margin:8px 0 6px">Hi ${esc(name)},</h1>
+      <p style="margin:0;font-size:15px;line-height:1.5">use this code to reset the password for <strong>@${esc(username)}</strong>:</p>
+      <div style="font-size:34px;font-weight:800;letter-spacing:.3em;margin:18px 0;padding:14px 0;text-align:center;background:#f4f6fa;border-radius:12px" dir="ltr">${esc(code)}</div>
+      <p style="margin:0;font-size:14px;color:${C.muted};line-height:1.5">It works once and expires in 15 minutes. If you did not ask for this, ignore this email; your password has not changed.</p>
+    </div></div></body></html>`;
+  const text = `Hi ${name},\n\nYour Budget Up code for @${username} is: ${code}\n\nIt works once and expires in 15 minutes. If you did not ask for this, ignore this email; your password has not changed.`;
+  return { subject: 'Your Budget Up password reset code', html, text };
+}
+
 /** Sends via Gmail SMTP (app password) if configured, else Resend, else skips. */
 export async function sendMail(env, { to, subject, html, text }) {
   if (env.GMAIL_USER && env.GMAIL_APP_PASSWORD) {

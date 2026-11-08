@@ -129,7 +129,7 @@ export async function viewHome(el) {
   const recent = tx.slice(0, 8);
   render(el, html`
     <div class="card hero">
-      <div class="month"><span>${monthLabel(month)}</span><span class="muted small">so far</span></div>
+      <div class="month"><span>${monthLabel(month)}</span></div>
       <div class="tiles">
         <div class="tile"><div class="lbl">Income</div>${money(inc, 'income')}</div>
         <div class="tile"><div class="lbl">Spent</div>${money(exp, 'expense')}</div>
@@ -140,8 +140,8 @@ export async function viewHome(el) {
       <button class="big-action income" data-act="add-income"><span class="plus">+</span>Income</button>
       <button class="big-action expense" data-act="add-expense"><span class="plus">+</span>Expense</button>
     </div>
-    <a class="card row-link" href="#/maaser" style="text-decoration:none;color:inherit" id="maaser-link">
-      <span>${HE_MAASER} <span class="muted small">left to give</span></span><span id="maaser-amt" class="muted">…</span></a>
+    <div class="card row-link" id="maaser-link">
+      <span>${HE_MAASER}</span><span id="maaser-amt" class="muted">…</span></div>
     <div class="section-title">Latest this month</div>
     ${recent.length ? html`<div>${recent.map((t) => txRow(t))}</div>`
       : html`<div class="card empty"><span class="em">🦆</span>Nothing yet this month.<br>Tap Income or Expense to add your first entry.</div>`}
@@ -374,19 +374,21 @@ export async function viewHistory(el) {
 
 // ---------------------------------------------------------------- MAASER (charity)
 export async function viewMaaser(el) {
-  render(el, html`<div class="page-head"><h1>${HE_MAASER} <small>Maaser · charity</small></h1></div>${spinner}`);
+  render(el, html`<div class="page-head"><h1>${HE_MAASER}</h1></div>${spinner}`);
   const draw = (data) => {
     const m = data.maaser;
     const extra = m.left < 0;
     const span = m.months === 1 ? 'the current month' : `the last ${m.months} months`;
     render(el, html`
-      <div class="page-head"><h1>${HE_MAASER} <small>Maaser · charity</small></h1></div>
-      <div class="maaser-card">
-        <div class="lbl">${extra ? 'Extra given — already covered' : 'Left to give'}</div>
-        <span class="big" dir="ltr">₪${fmtAmount(Math.abs(m.left))}</span>
-        ${extra ? html`<div class="extra">You've given more than needed — this credit is remembered for future months.</div>`
-          : html`<div class="extra">10% of your income over ${span}</div>`}
-      </div>
+      <div class="page-head"><h1>${HE_MAASER}</h1></div>
+      ${extra ? html`<div class="maaser-card covered">
+        <div class="headline"><span class="big">Nothing to give 💪</span><span class="side">Extra given: <b dir="ltr">₪${fmtAmount(Math.abs(m.left))}</b></span></div>
+        <div class="extra">You've given more than needed — this credit is remembered for future months.</div>
+      </div>` : html`<div class="maaser-card">
+        <div class="lbl">Left to give</div>
+        <span class="big" dir="ltr">₪${fmtAmount(m.left)}</span>
+        <div class="extra">10% of your income over ${span}</div>
+      </div>`}
       <button class="btn maaser block" data-act="give" style="margin-top:14px;min-height:54px;font-size:1.05rem">Give ${HE_MAASER}</button>
       <div class="section-title">How it adds up</div>
       <div class="card">

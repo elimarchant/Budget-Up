@@ -317,7 +317,8 @@ async function viewAccount(el) {
     <form class="card pad" id="profile" novalidate><div class="form-error hidden"></div>
       <div class="muted small" style="margin-bottom:12px">Signed in as <b>@${u.username}</b></div>
       <label class="field"><span>Your name</span><input type="text" name="display_name" dir="auto" maxlength="40" value="${u.display_name}"></label>
-      <label class="field"><span>Email (for your monthly summary)</span><input type="email" name="email" autocomplete="email" value="${u.email}" placeholder="you@example.com"></label>
+      ${u.email ? '' : html`<div class="invite-banner">Add your email so you can recover your password if you forget it.</div>`}
+      <label class="field"><span>Email (for your monthly summary and password recovery)</span><input type="email" name="email" autocomplete="email" value="${u.email}" placeholder="you@example.com"></label>
       <label class="toggle"><span>Email me a monthly summary of last month</span><input type="checkbox" name="email_summary" ${u.email_summary ? 'checked' : ''}></label>
       <label class="field"><span>Send it on day of the month</span><select name="email_day">
         ${Array.from({ length: 31 }, (_, i) => i + 1).map((d) => html`<option value="${d}" ${d === u.email_day ? 'selected' : ''}>${d === 1 ? '1 (the 1st — default)' : d}</option>`)}</select>

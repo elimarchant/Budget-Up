@@ -1,9 +1,9 @@
 // Budget Up API (Cloudflare Worker + D1). Static app files are served by the assets binding.
 import {
   HttpError, json, uuid, nowIso, randomToken, sha256Hex, hashPassword, safeEqual,
-  str, amountToAgorot, dateStr, monthStr, oneOf, validEmail, todayIL,
+  str, amountToAgorot, dateStr, monthStr, oneOf, validEmail, todayIL, randomOtp, otpHash,
 } from './lib.js';
-import { sendUserSummary, maaserFor } from './email.js';
+import { sendUserSummary, maaserFor, sendMail, buildResetEmail } from './email.js';
 import { addMonths, isSummaryDay } from '../public/js/aggregate.js';
 
 const COOKIE = 'bu_session';
@@ -134,7 +134,7 @@ route('POST', '/api/signup', async (c) => {
   if (!/^[a-z0-9_.-]+$/.test(username)) throw new HttpError(400, 'Username can use letters, numbers, . _ and -');
   const password = str(b.password, { min: 8, max: 200, field: 'Password' });
   const display = str(b.display_name || username, { min: 1, max: 40, field: 'Name' });
-  const email = b.email ? validEmail(b.email) : '';
+  const email = validEmail(b.email, { required: true });
   let inviteLedger = null;
   if (b.invite) {
     const inv = await first(c.env, 'SELECT * FROM invites WHERE token=?', String(b.invite));
@@ -175,6 +175,67 @@ route('POST', '/api/login', async (c) => {
   return startSession(c, u.id, { joined_ledger: joined });
 }, { auth: false });
 
+// ---- forgot password (email one-time code)
+const OTP_TTL_MS = 15 * 60 * 1000, OTP_MAX_TRIES = 5, OTP_RESEND_MS = 60 * 1000, OTP_HOUR_MS = 60 * 60 * 1000, OTP_PER_HOUR = 5;
+const BAD_CODE = 'That code is wrong or has expired. Request a new one.';
+
+/** Find the account by username or email (same deterministic pick for "forgot" and "reset"). */
+async function findAccount(env, identifier) {
+  const id = str(identifier, { max: 254 }).toLowerCase();
+  if (!id) return null;
+  return first(env, `SELECT * FROM users WHERE username=?1 OR lower(email)=?1
+                      ORDER BY (username=?1) DESC, created_at LIMIT 1`, id);
+}
+
+route('POST', '/api/forgot', async (c) => {
+  const u = await findAccount(c.env, c.body.identifier);
+  // Always the same answer, so this can't be used to find out which accounts exist.
+  const answer = json({ ok: true });
+  if (!u || !u.email) return answer;
+  const now = Date.now();
+  const prev = await first(c.env, 'SELECT * FROM password_resets WHERE user_id=?', u.id);
+  let windowStart = now, count = 1;
+  if (prev) {
+    if (now - prev.sent_at < OTP_RESEND_MS) return answer;
+    if (now - prev.window_start < OTP_HOUR_MS) {
+      if (prev.sent_count >= OTP_PER_HOUR) return answer;
+      windowStart = prev.window_start; count = prev.sent_count + 1;
+    }
+  }
+  const code = randomOtp();
+  await run(c.env, `INSERT INTO password_resets (user_id,code_hash,expires_at,attempts,sent_at,window_start,sent_count)
+                    VALUES (?,?,?,0,?,?,?)
+                    ON CONFLICT(user_id) DO UPDATE SET code_hash=excluded.code_hash, expires_at=excluded.expires_at,
+                      attempts=0, sent_at=excluded.sent_at, window_start=excluded.window_start, sent_count=excluded.sent_count`,
+    u.id, await otpHash(u.id, code), now + OTP_TTL_MS, now, windowStart, count);
+  const r = await sendMail(c.env, { to: u.email, ...buildResetEmail({ name: u.display_name, username: u.username, code }) });
+  if (!r.ok) console.log('Could not send reset code to user', u.id);
+  return answer;
+}, { auth: false });
+
+route('POST', '/api/reset', async (c) => {
+  const password = str(c.body.password, { min: 8, max: 200, field: 'New password' });
+  const code = str(c.body.code, { max: 12 }).replace(/\s/g, '');
+  const u = await findAccount(c.env, c.body.identifier);
+  const row = u && await first(c.env, 'SELECT * FROM password_resets WHERE user_id=?', u.id);
+  if (!row || row.expires_at < Date.now() || row.attempts >= OTP_MAX_TRIES) {
+    if (row) await run(c.env, 'DELETE FROM password_resets WHERE user_id=?', u.id);
+    throw new HttpError(400, BAD_CODE);
+  }
+  if (!safeEqual(await otpHash(u.id, code), row.code_hash)) {
+    await run(c.env, 'UPDATE password_resets SET attempts=attempts+1 WHERE user_id=?', u.id);
+    throw new HttpError(400, BAD_CODE);
+  }
+  const next = await hashPassword(password);
+  await env_batch(c.env, [
+    stmt(c.env, 'UPDATE users SET pw_hash=?, pw_salt=? WHERE id=?', next.hash, next.salt, u.id),
+    stmt(c.env, 'DELETE FROM sessions WHERE user_id=?', u.id), // sign out every device
+    stmt(c.env, 'DELETE FROM password_resets WHERE user_id=?', u.id),
+    stmt(c.env, 'DELETE FROM login_attempts WHERE username=?', u.username),
+  ]);
+  return startSession(c, u.id);
+}, { auth: false });
+
 route('POST', '/api/logout', async (c) => {
   await run(c.env, 'DELETE FROM sessions WHERE token_hash=?', await sha256Hex(c.user._token));
   return json({ ok: true }, 200, { 'set-cookie': sessionCookie(c.url, '', 0) });
@@ -193,7 +254,7 @@ route('GET', '/api/me', async (c) => {
 route('PATCH', '/api/me', async (c) => {
   const b = c.body;
   const name = b.display_name !== undefined ? str(b.display_name, { min: 1, max: 40, field: 'Name' }) : c.user.display_name;
-  const email = b.email !== undefined ? (b.email ? validEmail(b.email) : '') : (c.user.email || '');
+  const email = b.email !== undefined ? validEmail(b.email, { required: true }) : (c.user.email || '');
   const summary = b.email_summary !== undefined ? (b.email_summary ? 1 : 0) : c.user.email_summary;
   let day = c.user.email_day || 1;
   if (b.email_day !== undefined) {

@@ -13,6 +13,7 @@ A shared household budget for you and your partner, in **Israeli shekels (₪)**
 - 🔁 **Default** monthly expenses/income (rent, bills, salary) added automatically
 - ✏️ Fix or delete mistaken entries
 - ✉️ **Monthly summary email** on the 1st
+- 🔑 **Forgot password?** — a 6-digit code is emailed to you, then you choose a new password
 - 🦆 Home-screen icon: a rubber duck with `$` eyes
 
 Full details are in [`budget-spec.md`](budget-spec.md).
