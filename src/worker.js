@@ -81,7 +81,7 @@ async function createLedger(env, userId, name) {
 
 async function userLedgers(env, userId) {
   return all(env,
-    `SELECT l.id,l.name,m.role,(SELECT COUNT(*) FROM members x WHERE x.ledger_id=l.id) AS member_count
+    `SELECT l.id,l.name,l.maaser_enabled,m.role,(SELECT COUNT(*) FROM members x WHERE x.ledger_id=l.id) AS member_count
        FROM ledgers l JOIN members m ON m.ledger_id=l.id WHERE m.user_id=? ORDER BY l.created_at`, userId);
 }
 
@@ -280,11 +280,12 @@ route('POST', '/api/me/password', async (c) => {
 });
 const env_batch = (env, stmts) => env.DB.batch(stmts);
 
+// "Send me this month's summary so far" - extra to the automatic one; it does not stop that from being sent.
 route('POST', '/api/me/test-summary', async (c) => {
   const today = todayIL();
-  const month = addMonths(today.slice(0, 7), -1);
+  const month = today.slice(0, 7);
   const u = await first(c.env, 'SELECT * FROM users WHERE id=?', c.user.id);
-  const r = await sendUserSummary(c.env, u, month, today, { force: true });
+  const r = await sendUserSummary(c.env, u, month, today, { force: true, soFar: true });
   if (r.reason === 'no-email') throw new HttpError(400, 'Add your email address in Account first');
   if (r.reason === 'email-not-configured') throw new HttpError(503, 'Email sending is not set up on the server yet');
   if (!r.ok) throw new HttpError(502, 'Could not send the email');
@@ -325,6 +326,7 @@ route('DELETE', '/api/ledgers/:id', async (c) => {
     stmt(c.env, 'DELETE FROM transactions WHERE ledger_id=?', id),
     stmt(c.env, 'DELETE FROM defaults WHERE ledger_id=?', id),
     stmt(c.env, 'DELETE FROM maaser_gives WHERE ledger_id=?', id),
+    stmt(c.env, 'DELETE FROM maaser_rates WHERE ledger_id=?', id),
     stmt(c.env, 'DELETE FROM invites WHERE ledger_id=?', id),
     stmt(c.env, 'DELETE FROM members WHERE ledger_id=?', id),
     stmt(c.env, 'DELETE FROM categories WHERE ledger_id=? AND parent_id IS NOT NULL', id),
@@ -534,18 +536,43 @@ route('DELETE', '/api/defaults/:did', async (c) => {
 
 // ---- maaser
 async function maaserPayload(env, ledgerId) {
-  const ledger = await first(env, 'SELECT created_at FROM ledgers WHERE id=?', ledgerId);
+  const ledger = await first(env, 'SELECT created_at,maaser_enabled FROM ledgers WHERE id=?', ledgerId);
   await ensureDefaults(env, ledgerId, todayIL().slice(0, 7));
   const summary = await maaserFor(env, ledgerId, ledger.created_at, todayIL());
   const gives = await all(env,
     `SELECT g.id,g.amount,g.date,g.comment,u.display_name AS created_by_name FROM maaser_gives g
        LEFT JOIN users u ON u.id=g.created_by WHERE g.ledger_id=? ORDER BY g.date DESC, g.created_at DESC LIMIT 200`, ledgerId);
-  return { maaser: summary, gives };
+  return { maaser: summary, gives, enabled: !!ledger.maaser_enabled };
 }
 
 route('GET', '/api/ledgers/:id/maaser', async (c) => {
   await requireMember(c.env, c.params.id, c.user.id);
   return json(await maaserPayload(c.env, c.params.id));
+});
+
+// Maaser settings for a budget (shared by everyone in it): on/off and the percentage.
+// A new % applies from this month on (earlier months keep theirs) unless apply_past is set.
+route('PATCH', '/api/ledgers/:id/maaser', async (c) => {
+  await requireMember(c.env, c.params.id, c.user.id);
+  const b = c.body;
+  if (b.enabled !== undefined) await run(c.env, 'UPDATE ledgers SET maaser_enabled=? WHERE id=?', b.enabled ? 1 : 0, c.params.id);
+  if (b.pct !== undefined) {
+    const pct = Number(b.pct);
+    if (!Number.isInteger(pct) || pct < 1 || pct > 100) throw new HttpError(400, 'Percentage must be a whole number from 1 to 100');
+    const month = todayIL().slice(0, 7);
+    if (b.apply_past) {
+      await env_batch(c.env, [
+        stmt(c.env, 'DELETE FROM maaser_rates WHERE ledger_id=?', c.params.id),
+        stmt(c.env, "INSERT INTO maaser_rates (ledger_id,from_month,pct) VALUES (?,'0000-01',?)", c.params.id, pct),
+      ]);
+    } else {
+      await env_batch(c.env, [
+        stmt(c.env, 'DELETE FROM maaser_rates WHERE ledger_id=? AND from_month>=?', c.params.id, month),
+        stmt(c.env, 'INSERT INTO maaser_rates (ledger_id,from_month,pct) VALUES (?,?,?)', c.params.id, month, pct),
+      ]);
+    }
+  }
+  return json({ ...(await maaserPayload(c.env, c.params.id)), ledgers: await userLedgers(c.env, c.user.id) });
 });
 
 route('POST', '/api/ledgers/:id/maaser/gives', async (c) => {

@@ -1,5 +1,5 @@
 // Main screens: Home, View, Edit entries (history), Maaser — plus the add/edit entry sheet.
-import { S, clearCache } from './state.js';
+import { S, clearCache, ledger } from './state.js';
 import { get, post, patch, del } from './api.js';
 import { buildTree, addMonths, monthLabel, MONTH_NAMES, sumBy, fmtAmount } from './aggregate.js';
 import {
@@ -120,6 +120,9 @@ function bindTxClicks(el) {
   });
 }
 
+/** Maaser can be turned off per budget (Settings → מעשר). It is still worked out behind the scenes. */
+export const maaserOn = () => { const l = ledger(); return !l || l.maaser_enabled === undefined || !!l.maaser_enabled; };
+
 // ---------------------------------------------------------------- HOME
 export async function viewHome(el) {
   render(el, spinner);
@@ -140,8 +143,8 @@ export async function viewHome(el) {
       <button class="big-action income" data-act="add-income"><span class="plus">+</span>Income</button>
       <button class="big-action expense" data-act="add-expense"><span class="plus">+</span>Expense</button>
     </div>
-    <div class="card row-link" id="maaser-link">
-      <span>${HE_MAASER}</span><span id="maaser-amt" class="muted">…</span></div>
+    ${maaserOn() ? html`<div class="card row-link" id="maaser-link">
+      <span>${HE_MAASER}</span><span id="maaser-amt" class="muted">…</span></div>` : ''}
     <div class="section-title">Latest this month</div>
     ${recent.length ? html`<div>${recent.map((t) => txRow(t))}</div>`
       : html`<div class="card empty"><span class="em">🦆</span>Nothing yet this month.<br>Tap Income or Expense to add your first entry.</div>`}
@@ -153,7 +156,7 @@ export async function viewHome(el) {
     if (a.dataset.act === 'add-expense') openEntrySheet({ type: 'expense' });
   };
   bindTxClicks(el);
-  get(`/api/ledgers/${S.ledgerId}/maaser`).then((m) => {
+  if (maaserOn()) get(`/api/ledgers/${S.ledgerId}/maaser`).then((m) => {
     const t = el.querySelector('#maaser-amt');
     if (t) render(t, money(m.maaser.left, 'maaser'));
   }).catch(() => {});
@@ -374,11 +377,19 @@ export async function viewHistory(el) {
 
 // ---------------------------------------------------------------- MAASER (charity)
 export async function viewMaaser(el) {
+  if (!maaserOn()) {
+    render(el, html`<div class="page-head"><h1>${HE_MAASER}</h1></div>
+      <div class="card empty"><span class="em">🤲</span>${HE_MAASER} is turned off for this budget.<br><br>
+        <a class="btn primary" href="#/settings/maaser">Turn it on in Settings</a></div>`);
+    return;
+  }
   render(el, html`<div class="page-head"><h1>${HE_MAASER}</h1></div>${spinner}`);
   const draw = (data) => {
     const m = data.maaser;
     const extra = m.left < 0;
-    const span = m.months === 1 ? 'the current month' : `the last ${m.months} months`;
+    const mixed = m.mixedPct;
+    const short = (month) => { const [y, mo] = month.split('-'); return `${MONTH_NAMES[+mo - 1].slice(0, 3)} ${y.slice(2)}`; };
+    const oldest = m.rows[m.rows.length - 1].month;
     render(el, html`
       <div class="page-head"><h1>${HE_MAASER}</h1></div>
       ${extra ? html`<div class="maaser-card covered">
@@ -387,18 +398,25 @@ export async function viewMaaser(el) {
       </div>` : html`<div class="maaser-card">
         <div class="lbl">Left to give</div>
         <span class="big" dir="ltr">₪${fmtAmount(m.left)}</span>
-        <div class="extra">10% of your income over ${span}</div>
+        <div class="extra">${m.pct}% of your income since ${monthLabel(m.start)}</div>
       </div>`}
       <button class="btn maaser block" data-act="give" style="margin-top:14px;min-height:54px;font-size:1.05rem">Give ${HE_MAASER}</button>
       <div class="section-title">How it adds up</div>
       <div class="card">
-        <div class="kv"><span>Income (${monthLabel(m.start)}${m.months > 1 ? ` – ${monthLabel(m.end)}` : ''})</span>${money(m.windowIncome, 'income')}</div>
-        <div class="kv"><span>${HE_MAASER} owed (10%)</span>${money(m.owed, 'maaser')}</div>
-        <div class="kv"><span>Already given</span>${money(m.givenInWindow, 'income')}</div>
-        ${m.credit ? html`<div class="kv"><span>Extra credit from earlier</span>${money(m.credit, 'income')}</div>` : ''}
+        <div class="kv"><span>Income (${monthLabel(m.start)}${m.months > 1 ? ` – ${monthLabel(m.end)}` : ''})</span>${money(m.totalIncome, 'income')}</div>
+        <div class="kv"><span>${HE_MAASER} owed (${mixed ? 'see months below' : `${m.pct}%`})</span>${money(m.owed, 'maaser')}</div>
+        <div class="kv"><span>Already given</span>${money(m.given, 'income')}</div>
         <div class="kv" style="font-weight:800"><span>${extra ? 'Extra given' : 'Left to give'}</span>${money(Math.abs(m.left), 'maaser')}</div>
       </div>
-      ${m.months < 12 ? html`<p class="muted small" style="margin:10px 4px">Budget Up has been tracking this budget for ${m.months === 1 ? 'one month' : `${m.months} months`}, so only that time is counted. Once there's a full year it uses a rolling 12 months.</p>` : ''}
+      <div class="section-title">Month by month</div>
+      <div class="card mtable-wrap"><table class="mtable">
+        <thead><tr><th>Month</th><th>Owed</th><th>Given</th><th>Balance</th></tr></thead>
+        <tbody>${m.rows.map((r) => html`<tr>
+          <td><b>${short(r.month)}</b><span class="sub" dir="ltr">₪${fmtAmount(r.income)} · ${r.pct}%</span></td>
+          <td>${money(r.owed, 'maaser')}</td><td>${money(r.given, 'income')}</td><td><b>${money(r.balance, 'maaser')}</b></td></tr>`)}
+        ${m.hasEarlier ? html`<tr class="earlier"><td colspan="3">Carried in from before ${monthLabel(oldest)}</td><td><b>${money(m.earlier, 'maaser')}</b></td></tr>` : ''}
+        </tbody></table></div>
+      <p class="muted small" style="margin:10px 4px">Each month owes its income × that month's %. The balance carries over from month to month and never expires — unpaid ${HE_MAASER} stays until it is given, and anything extra is remembered. A negative balance means extra was given.${m.hasEarlier ? ' The table shows the last 12 months; older months are included in the total.' : ''}</p>
       <div class="section-title">Given so far</div>
       ${data.gives.length ? html`<div>${data.gives.map((g) => html`<div class="tx" style="border-left-color:var(--maaser)">
         <div class="date"><b>${dayParts(g.date).day}</b><span>${dayParts(g.date).mon}</span></div>

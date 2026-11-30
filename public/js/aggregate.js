@@ -74,39 +74,57 @@ export function sumBy(transactions, type) {
   return transactions.filter((t) => t.type === type).reduce((s, t) => s + t.amount, 0);
 }
 
+export const DEFAULT_MAASER_PCT = 10;
+
+/** The maaser % for `month`: the latest rate starting on or before it (rates: [{from_month, pct}]). */
+export function maaserPctFor(rates, month) {
+  let pct = DEFAULT_MAASER_PCT, from = '';
+  for (const r of rates || []) if (r.from_month <= month && r.from_month >= from) { pct = r.pct; from = r.from_month; }
+  return pct;
+}
+
 /**
- * Maaser (charity) = 10% of income over the trailing 12 months.
+ * Maaser (charity): a running balance since the budget started.
  *
- *  - The window is the last 12 months, but never starts before the ledger's first month of activity,
- *    so a ledger that is only 2 months old shows just those 2 months.
- *  - left = 10% of window income - gifts given in the window - credit carried in.
- *  - Credit carried in = surplus from before the window (gave more than 10% of income back then),
- *    so overpaying is remembered. Old *unpaid* amounts fall out of the window; old *surplus* does not.
- *  - `left` can be negative: that means extra has been given.
+ *  - Each month owes its income × that month's % (the % can change over time, see maaser_rates).
+ *  - left = everything owed - everything given. It never expires: unpaid maaser carries forward
+ *    forever, and giving extra is remembered as credit (left goes negative).
+ *  - `rows` is the month-by-month breakdown for the last 12 months (or since the start, if newer),
+ *    newest first. `earlier` is the balance carried in from before those months.
+ *  - Entries dated after the current month are not counted yet.
  *
  * incomes / gives: [{date:'YYYY-MM-DD', amount}]. today: 'YYYY-MM-DD'.
- * ledgerMonth: 'YYYY-MM' the ledger was created.
+ * ledgerMonth: 'YYYY-MM' the ledger was created. rates: [{from_month, pct}] (none = 10%).
  */
-export function computeMaaser({ incomes, gives, today, ledgerMonth }) {
+export function computeMaaser({ incomes, gives, today, ledgerMonth, rates = [] }) {
   const current = today.slice(0, 7);
-  let first = ledgerMonth || current;
-  for (const x of [...incomes, ...gives]) if (x.date.slice(0, 7) < first) first = x.date.slice(0, 7);
-  const floor = addMonths(current, -11);
-  const start = first > floor ? first : floor;
-  const inWindow = (d) => d.slice(0, 7) >= start && d.slice(0, 7) <= current;
-  const before = (d) => d.slice(0, 7) < start;
+  let start = ledgerMonth && ledgerMonth < current ? ledgerMonth : current;
+  for (const x of [...incomes, ...gives]) if (x.date.slice(0, 7) < start) start = x.date.slice(0, 7);
 
-  const windowIncome = incomes.filter((i) => inWindow(i.date)).reduce((s, i) => s + i.amount, 0);
-  const givenInWindow = gives.filter((g) => inWindow(g.date)).reduce((s, g) => s + g.amount, 0);
-  const incomeBefore = incomes.filter((i) => before(i.date)).reduce((s, i) => s + i.amount, 0);
-  const givenBefore = gives.filter((g) => before(g.date)).reduce((s, g) => s + g.amount, 0);
+  const byMonth = (list) => {
+    const m = new Map();
+    for (const x of list) { const k = x.date.slice(0, 7); if (k <= current) m.set(k, (m.get(k) || 0) + x.amount); }
+    return m;
+  };
+  const inc = byMonth(incomes), giv = byMonth(gives);
 
-  const owed = Math.round(windowIncome / 10);
-  const credit = Math.max(0, givenBefore - Math.round(incomeBefore / 10));
-  const left = owed - givenInWindow - credit;
+  const months = monthSpan(start, current);
+  const all = [];
+  let balance = 0, totalIncome = 0, owed = 0, given = 0;
+  for (let i = 0; i < months; i++) {
+    const month = addMonths(start, i);
+    const income = inc.get(month) || 0, g = giv.get(month) || 0, pct = maaserPctFor(rates, month);
+    const o = Math.round(income * pct / 100);
+    balance += o - g; totalIncome += income; owed += o; given += g;
+    all.push({ month, income, pct, owed: o, given: g, balance });
+  }
+  const shown = all.slice(-12);
+  const earlier = all.length > shown.length ? all[all.length - shown.length - 1].balance : 0;
   return {
-    start, end: current, months: monthSpan(start, current),
-    windowIncome, owed, givenInWindow, credit, left,
+    start, end: current, months, pct: maaserPctFor(rates, current),
+    totalIncome, owed, given, left: balance,
+    rows: shown.reverse(), earlier, hasEarlier: all.length > shown.length,
+    mixedPct: new Set(all.map((r) => r.pct)).size > 1,
   };
 }
 

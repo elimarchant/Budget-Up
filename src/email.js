@@ -24,11 +24,12 @@ export async function ledgerSummary(env, ledger, month) {
 }
 
 export async function maaserFor(env, ledgerId, createdAt, today) {
-  const [inc, giv] = await Promise.all([
+  const [inc, giv, rates] = await Promise.all([
     env.DB.prepare("SELECT date,amount FROM transactions WHERE ledger_id=? AND type='income'").bind(ledgerId).all(),
     env.DB.prepare('SELECT date,amount FROM maaser_gives WHERE ledger_id=?').bind(ledgerId).all(),
+    env.DB.prepare('SELECT from_month,pct FROM maaser_rates WHERE ledger_id=?').bind(ledgerId).all(),
   ]);
-  return computeMaaser({ incomes: inc.results, gives: giv.results, today, ledgerMonth: createdAt.slice(0, 7) });
+  return computeMaaser({ incomes: inc.results, gives: giv.results, rates: rates.results, today, ledgerMonth: createdAt.slice(0, 7) });
 }
 
 function sectionHtml(s, maaser) {
@@ -53,26 +54,28 @@ function sectionHtml(s, maaser) {
     </table>
     <div style="font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:${C.muted};margin:14px 0 4px">Expenses by category</div>
     <table width="100%" cellpadding="0" cellspacing="0">${cats}</table>
-    ${maaser ? `<div style="margin-top:14px;font-size:14px;color:${C.muted}"><bdi lang="he">מעשר</bdi> (maaser) ${maaser.left < 0 ? `covered - you've given ${money(Math.abs(maaser.left))} extra` : `left to give: <strong style="color:${C.ink}">${money(maaser.left)}</strong>`}</div>` : ''}
+    ${maaser ? `<div style="margin-top:14px;font-size:14px;color:${C.muted}"><bdi lang="he">מעשר</bdi> (maaser, ${maaser.pct}%) ${maaser.left < 0 ? `covered - you've given ${money(Math.abs(maaser.left))} extra` : `left to give: <strong style="color:${C.ink}">${money(maaser.left)}</strong>`}</div>` : ''}
   </div>`;
 }
 
-export function buildEmail({ name, month, sections }) {
+/** soFar: a mid-month email ("so far this month") rather than the full month. */
+export function buildEmail({ name, month, sections, soFar = false, today = '' }) {
   const label = monthLabel(month);
+  const intro = soFar ? `here is your budget summary for ${label} so far (up to ${Number(today.slice(8, 10))} ${label.split(' ')[0]})` : `here is your budget summary from ${label}`;
   const body = sections.map((x) => sectionHtml(x.summary, x.maaser)).join(`<hr style="border:none;border-top:1px solid ${C.line};margin:24px 0 0">`);
   const html = `<!doctype html><html><body style="margin:0;background:#f4f6fa;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:${C.ink}">
   <div style="max-width:520px;margin:0 auto;padding:24px 16px">
     <div style="background:#fff;border-radius:16px;padding:28px 24px;border-top:6px solid ${C.accent}">
       <div style="font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${C.muted}">Budget Up</div>
       <h1 style="font-size:22px;margin:8px 0 6px">Hi ${esc(name)},</h1>
-      <p style="margin:0;font-size:15px;line-height:1.5">here is your budget summary from <strong>${esc(label)}</strong>:</p>
+      <p style="margin:0;font-size:15px;line-height:1.5">${esc(intro)}:</p>
       ${body}
       <p style="margin:28px 0 0;font-size:16px;font-weight:600">Budget well! 🦆</p>
     </div>
     <p style="text-align:center;font-size:12px;color:${C.muted};margin:14px 0 0">You can turn this email off in Budget Up → Settings → Account.</p>
   </div></body></html>`;
 
-  const text = [`Hi ${name},`, `here is your budget summary from ${label}:`, ''];
+  const text = [`Hi ${name},`, `${intro}:`, ''];
   for (const { summary: s, maaser } of sections) {
     text.push(s.ledger.name, `  Income:   ₪${fmtAmount(s.incomeTotal)}`, `  Expenses: ₪${fmtAmount(s.expenseTotal)}`,
       `  Balance:  ₪${fmtAmount(s.balance)}`, '  Expenses by category:');
@@ -80,11 +83,11 @@ export function buildEmail({ name, month, sections }) {
       text.push(`    ${c.name}: ₪${fmtAmount(c.total)}`);
       for (const k of c.children.filter((k) => k.total > 0)) text.push(`        ${k.name}: ₪${fmtAmount(k.total)}`);
     }
-    if (maaser) text.push(maaser.left < 0 ? `  Maaser: covered (₪${fmtAmount(-maaser.left)} extra given)` : `  Maaser left to give: ₪${fmtAmount(maaser.left)}`);
+    if (maaser) text.push(maaser.left < 0 ? `  Maaser (${maaser.pct}%): covered (₪${fmtAmount(-maaser.left)} extra given)` : `  Maaser (${maaser.pct}%) left to give: ₪${fmtAmount(maaser.left)}`);
     text.push('');
   }
   text.push('Budget well!');
-  return { subject: `Your Budget Up summary for ${label}`, html, text: text.join('\n') };
+  return { subject: soFar ? `Your Budget Up summary for ${label} so far` : `Your Budget Up summary for ${label}`, html, text: text.join('\n') };
 }
 
 export function buildResetEmail({ name, username, code }) {
@@ -129,7 +132,7 @@ export async function sendMail(env, { to, subject, html, text }) {
 }
 
 /** Build + send one user's summary for `month` covering every ledger they belong to. */
-export async function sendUserSummary(env, user, month, today, { force = false } = {}) {
+export async function sendUserSummary(env, user, month, today, { force = false, soFar = false } = {}) {
   if (!user.email) return { ok: false, reason: 'no-email' };
   if (!force) {
     const claimed = await env.DB.prepare('INSERT OR IGNORE INTO summary_log (user_id,month,sent_at) VALUES (?,?,?)')
@@ -137,16 +140,17 @@ export async function sendUserSummary(env, user, month, today, { force = false }
     if (!claimed.meta.changes) return { ok: false, reason: 'already-sent' };
   }
   const ledgers = (await env.DB.prepare(
-    'SELECT l.id,l.name,l.created_at FROM ledgers l JOIN members m ON m.ledger_id=l.id WHERE m.user_id=? ORDER BY l.created_at')
+    'SELECT l.id,l.name,l.created_at,l.maaser_enabled FROM ledgers l JOIN members m ON m.ledger_id=l.id WHERE m.user_id=? ORDER BY l.created_at')
     .bind(user.id).all()).results;
   const sections = [];
   for (const l of ledgers) {
     const summary = await ledgerSummary(env, l, month);
     if (summary.empty && !force) continue;
-    sections.push({ summary, maaser: await maaserFor(env, l.id, l.created_at, today) });
+    // Maaser is left out of the email for budgets that have it turned off.
+    sections.push({ summary, maaser: l.maaser_enabled ? await maaserFor(env, l.id, l.created_at, today) : null });
   }
   if (!sections.length) return { ok: false, reason: 'nothing-to-report' };
-  const mail = buildEmail({ name: user.display_name, month, sections });
+  const mail = buildEmail({ name: user.display_name, month, sections, soFar, today });
   const r = await sendMail(env, { to: user.email, ...mail });
   if (!r.ok && !force) await env.DB.prepare('DELETE FROM summary_log WHERE user_id=? AND month=?').bind(user.id, month).run();
   return { ok: r.ok, reason: r.skipped ? 'email-not-configured' : r.ok ? 'sent' : 'send-failed' };

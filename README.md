@@ -9,7 +9,7 @@ A shared household budget for you and your partner, in **Israeli shekels (₪)**
 - ➕ One-tap **Income** and **Expense** entry (category, amount, comment)
 - 👥 **Share** a budget with a link; keep separate budgets ("Family", "Parents") under one login
 - 📊 **View** by month or year, by category, with subcategories that roll up (Food ₪1,000 → Shopping ₪800, Snacks ₪200)
-- 🤲 **מעשר (Maaser)** — 10% of income over the last 12 months, "Give" button, extra giving is remembered
+- 🤲 **מעשר (Maaser)** — a % of income you choose (default 10%), running balance that never expires, month-by-month table, "Give" button, can be turned off
 - 🔁 **Default** monthly expenses/income (rent, bills, salary) added automatically
 - ✏️ Fix or delete mistaken entries
 - ✉️ **Monthly summary email** on the 1st
@@ -68,7 +68,7 @@ npx wrangler secret put GMAIL_USER           # your full Gmail address
 npx wrangler secret put GMAIL_APP_PASSWORD   # the 16-character app password
 ```
 
-**Settings → Account → "Send me last month's summary now"** sends a test. Each user picks their send day there (default: the 1st; short months use their last day). [Resend](https://resend.com) is also supported via `RESEND_API_KEY` if you have a verified domain.
+**Settings → Account → "Send me this month’s summary so far"** sends this month's summary so far (on top of the regular one). Each user picks their send day there (default: the 1st; short months use their last day). [Resend](https://resend.com) is also supported via `RESEND_API_KEY` if you have a verified domain.
 
 ## Regenerate the icons
 

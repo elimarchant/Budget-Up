@@ -2,7 +2,7 @@
 import { S, ledger, setLedger, pickInitialLedger, clearCache } from './state.js';
 import { api, get, post, setUnauthorizedHandler } from './api.js';
 import { html, render, ut, HE_MAASER, toast, withBusy, closeAllSheets } from './ui.js';
-import { viewHome, viewView, viewHistory, viewMaaser } from './views.js';
+import { viewHome, viewView, viewHistory, viewMaaser, maaserOn } from './views.js';
 import { viewSettings, openLedgerSwitcher } from './settings.js';
 
 const app = document.getElementById('app');
@@ -87,7 +87,7 @@ function updateChrome() {
   render(led, html`${l ? ut(l.name) : 'No budget'} ▾`);
   document.getElementById('signed').textContent = `Signed in as @${S.user.username}`;
   const { page } = route();
-  render(document.getElementById('nav'), html`${NAV.map((n) => html`<a href="${n.href}" class="${n.key === page ? 'active' : ''}"><span class="ico">${n.ico}</span><span>${n.label}</span></a>`)}`);
+  render(document.getElementById('nav'), html`${NAV.filter((n) => n.key !== 'maaser' || maaserOn()).map((n) => html`<a href="${n.href}" class="${n.key === page ? 'active' : ''}"><span class="ico">${n.ico}</span><span>${n.label}</span></a>`)}`);
 }
 
 async function logout() {

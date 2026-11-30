@@ -102,11 +102,20 @@ assert.equal(list.filter((t) => t.default_id).length, 2); log('...and only once'
 
 // maaser
 let m = await eli.call('GET', `/api/ledgers/${L}/maaser`);
-assert.equal(m.maaser.windowIncome, 2200000); assert.equal(m.maaser.owed, 220000); log('maaser = 10% of income');
+assert.equal(m.maaser.totalIncome, 2200000); assert.equal(m.maaser.owed, 220000); log('maaser = 10% of income');
 m = await eli.call('POST', `/api/ledgers/${L}/maaser/gives`, { amount: 100, date: today, comment: 'tzedakah' });
 assert.equal(m.maaser.left, 210000); log('giving reduces what is left');
 m = await eli.call('POST', `/api/ledgers/${L}/maaser/gives`, { amount: 3000, date: today });
 assert.equal(m.maaser.left, -90000); log('extra giving goes negative (remembered)');
+assert.equal(m.enabled, true); assert.equal(m.maaser.pct, 10); assert.equal(m.maaser.rows[0].month, month); log('maaser on at 10% by default, with a month breakdown');
+assert.equal((await eli.call('PATCH', `/api/ledgers/${L}/maaser`, { pct: 0 }, { raw: true })).status, 400); log('maaser % must be 1-100');
+m = await eli.call('PATCH', `/api/ledgers/${L}/maaser`, { pct: 20 });
+assert.equal(m.maaser.pct, 20); assert.equal(m.maaser.owed, 440000); log('maaser % change applies to this month');
+m = await eli.call('PATCH', `/api/ledgers/${L}/maaser`, { enabled: false });
+assert.equal(m.enabled, false); assert.equal(m.ledgers.find((x) => x.id === L).maaser_enabled, 0); log('maaser can be turned off');
+assert.equal((await eli.call('GET', `/api/ledgers/${L}/maaser`)).maaser.owed, 440000); log('still calculated while off');
+m = await eli.call('PATCH', `/api/ledgers/${L}/maaser`, { enabled: true, pct: 10, apply_past: true });
+assert.equal(m.enabled, true); assert.equal(m.maaser.left, -90000); log('turned back on, 10% for all months');
 
 // account
 assert.equal((await eli.call('PATCH', '/api/me', { email: '' }, { raw: true })).status, 400); log('email cannot be removed');

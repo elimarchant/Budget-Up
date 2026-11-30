@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addMonths, buildTree, computeMaaser, fmtAmount, monthSpan, isSummaryDay } from '../public/js/aggregate.js';
+import { addMonths, buildTree, computeMaaser, maaserPctFor, fmtAmount, monthSpan, isSummaryDay } from '../public/js/aggregate.js';
 
 test('addMonths crosses year boundaries', () => {
   assert.equal(addMonths('2026-01', -1), '2025-12');
@@ -73,21 +73,46 @@ test('maaser: giving reduces what is left, and extra goes negative', () => {
   assert.equal(computeMaaser({ ...base, gives: [{ date: '2026-11-02', amount: 150000 }] }).left, -50000);
 });
 
-test('maaser: window is 12 months; old surplus is remembered, old debt is not', () => {
-  const m = computeMaaser({
-    incomes: [{ date: '2024-01-10', amount: 1000000 }, { date: '2026-11-01', amount: 1000000 }],
-    gives: [{ date: '2024-02-01', amount: 300000 }],
-    today: '2026-11-07', ledgerMonth: '2024-01',
-  });
-  assert.equal(m.start, '2025-12');
-  assert.equal(m.months, 12);
-  assert.equal(m.owed, 100000);
-  assert.equal(m.credit, 200000); // gave 3000, only owed 1000 back then
-  assert.equal(m.left, 100000 - 200000);
+test('maaser: unpaid maaser never expires, and old extra giving is remembered', () => {
+  const base = { incomes: [{ date: '2024-01-10', amount: 1000000 }, { date: '2026-11-01', amount: 1000000 }], today: '2026-11-07', ledgerMonth: '2024-01' };
+  const debt = computeMaaser({ ...base, gives: [] });
+  assert.equal(debt.months, 35);
+  assert.equal(debt.left, 200000); // 2024 debt still counts
+  assert.equal(debt.rows.length, 12); // breakdown shows only the last 12 months
+  assert.equal(debt.rows[0].month, '2026-11');
+  assert.equal(debt.rows[11].month, '2025-12');
+  assert.ok(debt.hasEarlier);
+  assert.equal(debt.earlier, 100000); // carried in from before Dec 2025
+  assert.equal(debt.rows[0].balance, 200000);
 
-  const noCredit = computeMaaser({
-    incomes: [{ date: '2024-01-10', amount: 1000000 }, { date: '2026-11-01', amount: 1000000 }],
-    gives: [], today: '2026-11-07', ledgerMonth: '2024-01',
+  const credit = computeMaaser({ ...base, gives: [{ date: '2024-02-01', amount: 300000 }] });
+  assert.equal(credit.earlier, -200000);
+  assert.equal(credit.left, -100000);
+});
+
+test('maaser: breakdown covers only the months in use when under a year', () => {
+  const m = computeMaaser({ incomes: [{ date: '2026-11-05', amount: 500000 }], gives: [], today: '2026-12-02', ledgerMonth: '2026-11' });
+  assert.deepEqual(m.rows.map((r) => r.month), ['2026-12', '2026-11']);
+  assert.ok(!m.hasEarlier);
+  assert.equal(m.earlier, 0);
+});
+
+test('maaser: the percentage can change over time', () => {
+  const rates = [{ from_month: '2026-12', pct: 20 }];
+  assert.equal(maaserPctFor([], '2026-12'), 10);
+  assert.equal(maaserPctFor(rates, '2026-11'), 10);
+  assert.equal(maaserPctFor(rates, '2027-03'), 20);
+  assert.equal(maaserPctFor([{ from_month: '0000-01', pct: 5 }, ...rates], '2020-01'), 5);
+  const m = computeMaaser({
+    incomes: [{ date: '2026-11-05', amount: 1000000 }, { date: '2026-12-05', amount: 1000000 }],
+    gives: [], today: '2026-12-10', ledgerMonth: '2026-11', rates,
   });
-  assert.equal(noCredit.left, 100000); // 2024 debt expired from the window
+  assert.equal(m.pct, 20);
+  assert.equal(m.owed, 100000 + 200000);
+  assert.deepEqual(m.rows.map((r) => r.pct), [20, 10]);
+});
+
+test('maaser: entries dated in a future month are not counted yet', () => {
+  const m = computeMaaser({ incomes: [{ date: '2027-01-01', amount: 1000000 }], gives: [], today: '2026-12-10', ledgerMonth: '2026-12' });
+  assert.equal(m.left, 0);
 });

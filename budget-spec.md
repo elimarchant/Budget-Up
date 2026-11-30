@@ -69,7 +69,7 @@ Body:
 2. Two big buttons:
    1. **Income** — opens a form: **amount**, optional **comment**, date (defaults to today) → **Save**.
    2. **Expense** — opens a form: **category**, **amount**, optional **comment**, date → **Save**.
-3. A read-only line showing **מעשר** and the amount left to give (negative when extra has been given). The label is just the Hebrew word **מעשר**, with no English text beside it. It is **not a link**: the מעשר page is reached only from the sidebar.
+3. A read-only line (hidden when מעשר is turned off for the budget) showing **מעשר** and the amount left to give (negative when extra has been given). The label is just the Hebrew word **מעשר**, with no English text beside it. It is **not a link**: the מעשר page is reached only from the sidebar.
 4. The latest entries this month (tap one to edit).
 
 On wider screens the sidebar is permanently visible.
@@ -111,13 +111,15 @@ Sidebar → **View**.
 
 The UI label is just **מעשר** (Hebrew) on the Home screen, in the sidebar and as the page title, with no English translation beside it.
 
-- **Maaser owed = 10% of income** over the **last 12 months**.
-- If the budget has existed for **fewer than 12 months**, only the months since it started are counted (e.g. 2 months → just those 2).
-- **Left to give** = owed − charity given. A **Give מעשר** button records an amount (with date and optional comment), which reduces what's left.
+- **Maaser owed = a percentage of income (10% by default)**, as a **running balance since the budget started**. Each month owes its income × that month's %.
+- **Left to give** = everything owed − everything given. It never expires: unpaid maaser carries forward into every new month until it is given.
+- A **Give מעשר** button records an amount (with date and optional comment), which reduces what's left.
 - **Giving extra**: the value is allowed to go **below zero**. The extra is remembered as a credit, so it reduces what's owed in the future instead of being lost.
-- Precisely: `left = 10% × income(window) − given(window) − credit`, where `credit` is surplus from before the window (money given beyond 10% of income back then). Old *unpaid* amounts age out of the 12-month window; old *surplus* never does.
+- **Settings → מעשר** (per budget, shared by everyone in it):
+  - **Percentage** (1–100%). A new % applies **from the current month on**; earlier months keep the % they had. A checkbox, *Also use this % for past months*, applies it to every month instead.
+  - **On/off**. When off, מעשר is hidden from Home, the sidebar and the monthly email, but it is still worked out from the entries, so turning it back on shows the right balance straight away.
 - **When extra has been given** (left is below zero) the top card changes so the difference is obvious: it turns **green** and says, in big text, **“Nothing to give 💪”**, with **“Extra given: ₪X”** in smaller text beside it. When there is still something owed, the card stays purple and shows **Left to give ₪X**. (The Home screen keeps showing the extra as a negative number.)
-- The page shows the breakdown (income counted, owed, given, extra credit, left) and the list of gifts, which can be removed if entered by mistake.
+- The page shows **How it adds up** (income, owed, given, left — all since the start), then a **Month by month** table for the **last 12 months** (or every month since the start, if under a year): income and %, owed, given and the running balance. Older months appear as one *Carried in from before …* line. Below that is the list of gifts, which can be removed if entered by mistake.
 
 ## 10. Default (recurring) income and expenses
 
@@ -133,7 +135,7 @@ Settings → **Make default expenses**.
 - **Categories** — add or rename categories, add subcategories under a main category, **turn a main category into a subcategory** (move it under another), promote a subcategory to a main category, and remove categories. Removing archives a category: it disappears from pickers but past entries keep it in reports.
 - **Make default expenses** — see §10.
 - **Sharing & budgets** — members, invite links, rename / switch / create / leave / delete budgets.
-- **Account** — name, email, monthly-email toggle and **day of month**, *send me last month's summary now*, change password.
+- **Account** — name, email, monthly-email toggle and **day of month**, *send me this month's summary so far* (extra to the automatic one — it doesn't replace it), change password.
 
 ## 12. Monthly summary email
 
@@ -145,6 +147,9 @@ Each user with an email address receives the summary of the **previous calendar 
 
 - It contains **categories and subcategories only — never the list of individual purchases.**
 - If the user belongs to several budgets, each gets its own section in the one email. Budgets with no activity that month are skipped.
+- The *send me this month's summary so far* button sends the current month up to today, on top of the regular email.
+- Partners each get their own email (every user with an email and the summary turned on), covering every budget they're in.
+- The maaser line shows the budget's % and is left out for budgets with maaser turned off.
 - Users can turn it off, or change the day, in Settings → Account. Each user receives each month's summary at most once.
 - Delivery uses **Gmail SMTP** (an app password stored as a Worker secret, so no domain is needed); Resend is supported as an alternative.
 

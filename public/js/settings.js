@@ -1,8 +1,9 @@
 // Settings: categories, default (recurring) items, sharing & budgets, account. Also the budget switcher.
 import { S, ledger, setLedger, clearCache } from './state.js';
 import { get, post, patch, del } from './api.js';
-import { html, render, ut, money, openSheet, confirmSheet, toast, withBusy } from './ui.js';
+import { html, render, ut, money, openSheet, confirmSheet, toast, withBusy, HE_MAASER } from './ui.js';
 import { loadCategories, categoryPicker, catLabel } from './views.js';
+import { monthLabel } from './aggregate.js';
 
 const rerender = () => S.rerender && S.rerender();
 const L = () => `/api/ledgers/${S.ledgerId}`;
@@ -63,6 +64,7 @@ export async function viewSettings(el, sub) {
   if (sub === 'defaults') return viewDefaults(el);
   if (sub === 'sharing') return viewSharing(el);
   if (sub === 'account') return viewAccount(el);
+  if (sub === 'maaser') return viewMaaserSettings(el);
   const row = (href, ico, title, desc) => html`<a class="row-link" href="${href}" style="text-decoration:none;color:inherit">
     <span><span style="font-size:1.3rem;margin-right:10px">${ico}</span><b>${title}</b><br><span class="muted small" style="margin-left:34px">${desc}</span></span><span class="chev">›</span></a>`;
   render(el, html`<div class="page-head"><h1>Settings</h1></div>
@@ -70,6 +72,7 @@ export async function viewSettings(el, sub) {
       ${row('#/settings/categories', '🏷️', 'Categories', 'Add, rename, remove or regroup categories')}
       ${row('#/settings/defaults', '🔁', 'Make default expenses', 'Rent, bills, salary… added automatically each month')}
       ${row('#/settings/sharing', '👥', 'Sharing & budgets', 'Invite people, switch or rename budgets')}
+      ${row('#/settings/maaser', '🤲', HE_MAASER, 'Turn on or off, and choose the percentage')}
       ${row('#/settings/account', '👤', 'Account', 'Your name, email, monthly summary, password')}
     </div>`);
   el.onclick = null;
@@ -310,6 +313,37 @@ async function viewSharing(el) {
   };
 }
 
+// ---------------------------------------------------------------- maaser settings (per budget, shared)
+async function viewMaaserSettings(el) {
+  const head = html`${back()}<div class="page-head"><h1>${HE_MAASER}</h1></div>`;
+  render(el, html`${head}<div class="spinner"></div>`);
+  let data = await get(`${L()}/maaser`);
+  const draw = () => {
+    const m = data.maaser;
+    render(el, html`${head}
+      <p class="muted small" style="margin-top:-6px">These settings are for <b>${ut(ledger().name)}</b> and are shared with everyone in it.</p>
+      <form class="card pad" id="mf" novalidate><div class="form-error hidden"></div>
+        <label class="toggle"><span>Show ${HE_MAASER} in the app and the monthly email</span><input type="checkbox" name="enabled" ${data.enabled ? 'checked' : ''}></label>
+        <label class="field"><span>Percentage of income (%, 1–100)</span><input type="number" name="pct" min="1" max="100" step="1" inputmode="numeric" value="${m.pct}"></label>
+        <label class="toggle"><span>Also use this % for past months<br><span class="muted small" style="font-weight:500">Otherwise it applies from ${monthLabel(m.end)} on, and earlier months keep the % they had.</span></span><input type="checkbox" name="apply_past"></label>
+        <button class="btn primary block" type="submit">Save</button></form>
+      <p class="muted small" style="margin:10px 4px">When it's off, ${HE_MAASER} is hidden but still worked out in the background, so when you turn it back on it shows the right amount.</p>`);
+    const f = el.querySelector('#mf');
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      withBusy(f.querySelector('[type=submit]'), async () => {
+        const body = { enabled: f.enabled.checked };
+        const pct = Number(f.pct.value);
+        if (pct !== m.pct || f.apply_past.checked) { body.pct = f.pct.value; body.apply_past = f.apply_past.checked; }
+        const r = await patch(`${L()}/maaser`, body);
+        data = r; S.ledgers = r.ledgers; toast('Saved'); rerender();
+      }, f.querySelector('.form-error'));
+    };
+  };
+  draw();
+  el.onclick = null;
+}
+
 // ---------------------------------------------------------------- account
 async function viewAccount(el) {
   const u = S.user;
@@ -324,7 +358,8 @@ async function viewAccount(el) {
         ${Array.from({ length: 31 }, (_, i) => i + 1).map((d) => html`<option value="${d}" ${d === u.email_day ? 'selected' : ''}>${d === 1 ? '1 (the 1st — default)' : d}</option>`)}</select>
         <span class="muted small" style="margin-top:6px;font-weight:500">If a month is shorter (say you pick 31 and it has 30 days), it's sent on the month's last day.</span></label>
       <button class="btn primary block" type="submit">Save</button></form>
-    <button class="btn block" id="sample" style="margin-top:10px">Send me last month’s summary now</button>
+    <button class="btn block" id="sample" style="margin-top:10px">Send me this month’s summary so far</button>
+    <p class="muted small" style="margin:8px 4px 0">This is extra — the full monthly summary still comes on your chosen day.</p>
     <div class="section-title">Change password</div>
     <form class="card pad" id="pw" novalidate><div class="form-error hidden"></div>
       <label class="field"><span>Current password</span><input type="password" name="current" autocomplete="current-password"></label>
@@ -339,7 +374,7 @@ async function viewAccount(el) {
     }, f.querySelector('.form-error'));
   };
   el.querySelector('#sample').onclick = (e) => withBusy(e.currentTarget, async () => {
-    const r = await post('/api/me/test-summary'); toast(`Sent the ${r.month} summary to ${S.user.email}`);
+    const r = await post('/api/me/test-summary'); toast(`Sent your ${monthLabel(r.month)} summary so far to ${S.user.email}`);
   });
   const pw = el.querySelector('#pw');
   pw.onsubmit = (e) => {
