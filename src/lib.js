@@ -61,14 +61,20 @@ export function str(v, { max = 200, min = 0, field = 'value' } = {}) {
   if (v == null) v = '';
   if (typeof v !== 'string') throw new HttpError(400, `${field} must be text`);
   const s = v.trim();
-  if (s.length < min) throw new HttpError(400, `${field} is required`);
+  if (s.length < min) throw new HttpError(400, s && min > 1 ? `${field} must be at least ${min} characters` : `${field} is required`);
   if (s.length > max) throw new HttpError(400, `${field} is too long`);
   return s;
 }
 
-/** Shekels (number or "12.50") -> integer agorot. */
+/** Shekels (number, "12.50", "1,234.50" or "12,50") -> integer agorot. */
 export function amountToAgorot(v) {
-  const n = typeof v === 'string' ? Number(v.replace(/,/g, '').trim()) : v;
+  let n = v;
+  if (typeof v === 'string') {
+    let s = v.trim();
+    if (/^\d+,\d{1,2}$/.test(s)) s = s.replace(',', '.'); // comma used as the decimal point
+    else if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s)) s = s.replace(/,/g, ''); // thousands separators
+    n = Number(s); // any other comma is not a number
+  }
   if (typeof n !== 'number' || !Number.isFinite(n)) throw new HttpError(400, 'Enter a valid amount');
   const agorot = Math.round(n * 100);
   if (agorot <= 0) throw new HttpError(400, 'Amount must be more than zero');
@@ -80,6 +86,12 @@ export function dateStr(v, field = 'date') {
   if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new HttpError(400, `Invalid ${field}`);
   const d = new Date(v + 'T00:00:00Z');
   if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) throw new HttpError(400, `Invalid ${field}`);
+  return v;
+}
+
+/** Date of an entry: nothing before 2026, which catches typos like year 0026. */
+export function entryDate(v) {
+  if (dateStr(v) < '2026-01-01') throw new HttpError(400, 'The date must be in 2026 or later');
   return v;
 }
 

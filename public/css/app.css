@@ -150,7 +150,7 @@ main { width: 100%; max-width: 720px; margin: 0 auto; padding: 16px 16px calc(en
 .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .tile { background: var(--soft); border-radius: 14px; padding: 10px 10px 11px; min-width: 0; }
 .tile .lbl { font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
-.tile .amt { font-size: 1.12rem; display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; }
+.tile .amt { font-size: 1.12rem; line-height: 1.6rem; display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; }
 .hero { padding: 16px; }
 .hero .month { font-weight: 800; font-size: 1.15rem; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
 
@@ -252,7 +252,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand-2); box-sh
 .amount-field { position: relative; }
 .amount-field .cur { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); font-weight: 800; color: var(--muted); font-size: 1.4rem; pointer-events: none; }
 .amount-field input { padding-left: 38px; font-size: 1.6rem; font-weight: 800; min-height: 60px; font-variant-numeric: tabular-nums; direction: ltr; }
-.form-error { background: var(--expense-bg); color: var(--expense); border-radius: 10px; padding: 9px 12px; font-size: .9rem; font-weight: 600; margin-bottom: 12px; }
+.form-error { white-space: pre-line; background: var(--expense-bg); color: var(--expense); border-radius: 10px; padding: 9px 12px; font-size: .9rem; font-weight: 600; margin-bottom: 12px; }
 .actions { display: flex; gap: 10px; margin-top: 6px; }
 .actions .btn { flex: 1; }
 .toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0 14px; }

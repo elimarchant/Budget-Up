@@ -34,17 +34,19 @@ async function renderPage() {
   closeAllSheets();
   const { page, sub } = route();
   const token = ++renderToken;
-  main.onclick = main.onchange = main.oninput = null;
+  // Each page gets its own element: clicks never pile up, and a slow page you already left can't draw over this one.
+  const el = document.createElement('div');
+  main.replaceChildren(el);
   try {
-    if (page === 'view') await viewView(main);
-    else if (page === 'history') await viewHistory(main);
-    else if (page === 'maaser') await viewMaaser(main);
-    else if (page === 'settings') await viewSettings(main, sub);
-    else await viewHome(main);
+    if (page === 'view') await viewView(el);
+    else if (page === 'history') await viewHistory(el);
+    else if (page === 'maaser') await viewMaaser(el);
+    else if (page === 'settings') await viewSettings(el, sub);
+    else await viewHome(el);
   } catch (e) {
     if (token !== renderToken) return;
-    render(main, html`<div class="card empty"><span class="em">😕</span>${e.message}<br><br><button class="btn primary" id="retry">Try again</button></div>`);
-    main.querySelector('#retry').onclick = renderPage;
+    render(el, html`<div class="card empty"><span class="em">😕</span>${e.message}<br><br><button class="btn primary" id="retry">Try again</button></div>`);
+    el.querySelector('#retry').onclick = renderPage;
   }
   if (token === renderToken) window.scrollTo(0, 0);
 }
@@ -99,7 +101,21 @@ async function logout() {
 }
 
 // ---------------------------------------------------------------- auth + invites
-function showAuth(mode = 'login', notice = '') {
+/** After log in, sign-up or password reset: open the app, in the budget they were invited to if there is one. */
+function enter(r, message = '') {
+  S.user = r.user; S.ledgers = r.ledgers;
+  pickInitialLedger(r.joined_ledger);
+  if (S.invite) {
+    S.invite = null; S.inviteInfo = null; history.replaceState(null, '', '/');
+    message = r.invite_error ? `You are logged in, but could not join the budget. ${r.invite_error}.` : 'You joined the budget 🎉';
+  }
+  if (message) toast(message, !!r.invite_error);
+  location.hash = '#/';
+  startApp();
+}
+
+/** `typed` keeps what was already filled in when switching between the two tabs. */
+function showAuth(mode = 'login', notice = '', typed = {}) {
   render(app, html`<div class="auth">
     <div class="logo"><img src="/icons/duck.svg" alt="" width="96" height="96"><h1>Budget Up</h1><p>Your shared budget, in shekels.</p></div>
     ${S.inviteInfo ? html`<div class="invite-banner">${ut(S.inviteInfo.inviter)} invited you to join <b>${ut(S.inviteInfo.ledger_name)}</b>.<br>${mode === 'signup' ? 'Create an account to join.' : 'Log in to join.'}</div>` : ''}
@@ -109,16 +125,18 @@ function showAuth(mode = 'login', notice = '') {
       <button data-mode="signup" class="${mode === 'signup' ? 'on' : ''}">Create account</button></div>
     <form class="card pad" novalidate>
       <div class="form-error hidden"></div>
-      ${mode === 'signup' ? html`<label class="field"><span>Your name</span><input type="text" name="display_name" dir="auto" maxlength="40" autocomplete="given-name" placeholder="e.g. Eli"></label>` : ''}
-      <label class="field"><span>Username</span><input type="text" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="30"></label>
-      <label class="field"><span>Password${mode === 'signup' ? ' (8+ characters)' : ''}</span><input type="password" name="password" autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}"></label>
-      ${mode === 'signup' ? html`<label class="field"><span>Email (for your monthly summary and password recovery)</span><input type="email" name="email" autocomplete="email" placeholder="you@example.com"></label>` : ''}
+      ${mode === 'signup' ? html`<label class="field"><span>Your name</span><input type="text" name="display_name" dir="auto" maxlength="40" autocomplete="given-name" placeholder="e.g. Eli" value="${typed.display_name || ''}"></label>` : ''}
+      <label class="field"><span>${mode === 'signup' ? 'Username' : 'Username or email'}</span><input type="text" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="${mode === 'signup' ? 30 : 254}" value="${typed.username || ''}">
+        ${mode === 'signup' ? html`<span class="muted small" style="margin-top:6px;font-weight:500">English letters, numbers, . _ and - only. No spaces.</span>` : ''}</label>
+      <label class="field"><span>Password${mode === 'signup' ? ' (8+ characters)' : ''}</span><input type="password" name="password" autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" value="${typed.password || ''}"></label>
+      ${mode === 'signup' ? html`<label class="field"><span>Email (for your monthly summary and password recovery)</span><input type="email" name="email" autocomplete="email" placeholder="you@example.com" value="${typed.email || ''}"></label>` : ''}
       <button class="btn primary block" type="submit">${mode === 'signup' ? 'Create account' : 'Log in'}</button>
       ${mode === 'login' ? html`<p style="text-align:center;margin:14px 0 0"><a href="#" id="forgot">Forgot password?</a></p>` : ''}
     </form>
     <p class="muted small" style="text-align:center;margin-top:14px">You’ll stay signed in on this device.</p></div>`);
-  app.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => showAuth(b.dataset.mode); });
   const form = app.querySelector('form');
+  const values = () => ({ ...typed, ...Object.fromEntries(new FormData(form)) });
+  app.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => showAuth(b.dataset.mode, '', values()); });
   const forgot = app.querySelector('#forgot');
   if (forgot) forgot.onclick = (e) => { e.preventDefault(); showForgot(form.username.value); };
   form.onsubmit = (e) => {
@@ -127,18 +145,21 @@ function showAuth(mode = 'login', notice = '') {
     if (mode === 'signup') { body.display_name = form.display_name.value; body.email = form.email.value; }
     if (S.invite) body.invite = S.invite;
     withBusy(form.querySelector('[type=submit]'), async () => {
-      const r = await api('POST', mode === 'signup' ? '/api/signup' : '/api/login', body);
-      S.user = r.user; S.ledgers = r.ledgers;
-      pickInitialLedger(r.joined_ledger);
-      if (S.invite) { S.invite = null; S.inviteInfo = null; history.replaceState(null, '', '/'); toast('You joined the budget 🎉'); }
-      location.hash = '#/';
-      startApp();
+      let r;
+      try { r = await api('POST', mode === 'signup' ? '/api/signup' : '/api/login', body); } catch (err) {
+        if (err.status !== 410) throw err;
+        // The invite died while they were signing up: let them carry on without it.
+        S.invite = null; S.inviteInfo = null; history.replaceState(null, '', '/');
+        showAuth(mode, `${err.message}. You can still create an account with your own budget.`, values());
+        return;
+      }
+      enter(r);
     }, form.querySelector('.form-error'));
   };
 }
 
 // Forgot password: step 1 asks for username/email and emails a 6-digit code; step 2 takes the code + new password.
-function showForgot(identifier = '', step = 1) {
+function showForgot(identifier = '', step = 1, note = '') {
   render(app, html`<div class="auth">
     <div class="logo"><img src="/icons/duck.svg" alt="" width="96" height="96"><h1>Budget Up</h1><p>Reset your password</p></div>
     <form class="card pad" novalidate>
@@ -148,8 +169,8 @@ function showForgot(identifier = '', step = 1) {
         <label class="field"><span>Username or email</span><input type="text" name="identifier" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="254" value="${identifier}"></label>
         <button class="btn primary block" type="submit">Email me a code</button>`
       : html`
-        <p class="muted small" style="margin-top:0">If that account exists, we’ve sent a 6-digit code to its email. It expires in 15 minutes.</p>
-        <label class="field"><span>6-digit code</span><input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" dir="ltr"></label>
+        <p class="muted small" style="margin-top:0">${note || 'If that account exists and has an email, we’ve sent it a 6-digit code. It expires in 15 minutes.'}</p>
+        <label class="field"><span>6-digit code</span><input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="40" dir="ltr"></label>
         <label class="field"><span>New password (8+ characters)</span><input type="password" name="password" autocomplete="new-password"></label>
         <button class="btn primary block" type="submit">Set new password</button>
         <p style="text-align:center;margin:14px 0 0"><a href="#" id="resend">Send a new code</a></p>`}
@@ -164,16 +185,14 @@ function showForgot(identifier = '', step = 1) {
     e.preventDefault();
     withBusy(form.querySelector('[type=submit]'), async () => {
       if (step === 1) {
-        await post('/api/forgot', { identifier: idOf() });
-        showForgot(idOf(), 2);
+        if (!idOf()) throw new Error('Type your username or email first');
+        const { note } = await post('/api/forgot', { identifier: idOf() });
+        showForgot(idOf(), 2, note);
         return;
       }
-      const r = await api('POST', '/api/reset', { identifier: identifier, code: form.code.value, password: form.password.value });
-      S.user = r.user; S.ledgers = r.ledgers;
-      pickInitialLedger();
-      toast('Password changed. You are logged in.');
-      location.hash = '#/';
-      startApp();
+      const body = { identifier, code: form.code.value, password: form.password.value };
+      if (S.invite) body.invite = S.invite;
+      enter(await api('POST', '/api/reset', body), 'Password changed. You are logged in.');
     }, form.querySelector('.form-error'));
   };
 }

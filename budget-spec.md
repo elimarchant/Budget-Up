@@ -27,10 +27,10 @@ This document records everything requested, followed by the decisions made where
 
 ## 3. Accounts & sign-in
 
-- Sign up and log in with **username + password**.
-- Signup also takes a display name (used in "Hey Eli") and a **required email** (used for the monthly summary and for password recovery). The email must look valid and cannot be removed later (it can be changed).
+- Sign up and log in with **username (or email) + password**.
+- Signup also takes a display name (used in "Hey Eli") and a **required email** (used for the monthly summary and for password recovery). The email must look valid and cannot be removed later (it can be changed). **One account per email.**
 - A user stays signed in on the same device until they choose **Log out**.
-- Passwords are stored only as salted PBKDF2-SHA256 hashes. Repeated failed logins are rate-limited.
+- Passwords are stored only as salted PBKDF2-SHA256 hashes. There is no total limit on wrong passwords; after 10 tries within a minute there is a short pause, which stops programs that guess fast.
 - Changing the password signs out the user's other devices.
 
 ### 3.1 Forgot password (email one-time code)
@@ -38,10 +38,10 @@ This document records everything requested, followed by the decisions made where
 Nobody is permanently locked out. Costs nothing: it reuses the existing Gmail SMTP sender (§12) and adds no new service.
 
 1. On the log-in screen, **Forgot password?** asks for the **username or email**.
-2. If an account matches, a **6-digit one-time code (OTP)** is emailed to the address on file. The screen always shows the same neutral message ("If that account exists, we've sent a code"), so it can't be used to discover which usernames/emails exist.
+2. If an account matches, a **6-digit one-time code (OTP)** is emailed to the address on file. If nothing matches, the screen only says "If that account exists…". If the email could not be sent, or a code was sent less than a minute ago, it says so. (Sign-up already shows whether a username or email is taken, so this reveals nothing new.)
 3. The user enters the code and chooses a **new password** (8+ characters) on the same reset page.
-4. The code is **valid for 15 minutes**, **single use**, and locked after **5 wrong tries** (request a new one). A new code can be requested at most once per minute and 5 times per hour per account. Only a hash of the code is stored.
-5. A successful reset **signs out every device** of that user, clears any login lockout, and logs the user in on the current device.
+4. The code is **valid for 15 minutes**, and **single use**. There is no total limit on wrong tries, with the same pause after 10 within a minute. A new code can be requested at most once per minute and 5 times per hour per account. Only a hash of the code is stored.
+5. A successful reset **signs out every device** of that user, ends any login pause, and logs the user in on the current device.
 6. The old password is never emailed or recoverable (passwords are stored only as hashes, and emailing a password would be insecure).
 7. Accounts created before email became required that have no email cannot use this until they add one in Settings → Account. They are asked to add one the next time they open Account.
 
@@ -56,7 +56,7 @@ A user can belong to **several completely separate budgets**, for example *"Eli'
   - Opening it **with an account** → they confirm and get access to that budget.
 - There is no view-only role: everyone invited gets **full access** (by design).
 - Everyone in a budget can see, add, edit and delete entries and categories. The **owner** (creator) can additionally rename or delete the budget and remove people. Members can leave.
-- Invite links can be revoked. Each entry records **who added it**.
+- Invite links can be revoked. Removing someone from a budget also cancels its open links. Each entry records **who added it**.
 - Non-members cannot see or fetch a budget's data at all.
 
 ## 5. Main screen

@@ -30,7 +30,7 @@ const month = today.slice(0, 7);
 const last = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).toISOString().slice(0, 10);
 
 // signup / session
-let r = await eli.call('POST', '/api/signup', { username: 'eli_' + sfx, password: 'password123', display_name: 'Eli', email: 'eli@example.com' });
+let r = await eli.call('POST', '/api/signup', { username: 'eli_' + sfx, password: 'password123', display_name: 'Eli', email: `eli_${sfx}@example.com` });
 assert.equal(r.ledgers.length, 1); log('signup creates personal budget');
 const L = r.ledgers[0].id;
 assert.equal((await eli.call('GET', '/api/me')).user.display_name, 'Eli'); log('session cookie keeps you signed in');
@@ -63,12 +63,12 @@ list = (await eli.call('GET', `/api/ledgers/${L}/transactions?from=${month}-01&t
 assert.equal(list.find((t) => t.id === shop.id).amount, 90000); log('edit entry');
 
 // sharing
-assert.equal((await stranger.call('POST', '/api/signup', { username: 'str_' + sfx, password: 'password123', email: 'str@example.com' })).ledgers.length, 1);
+assert.equal((await stranger.call('POST', '/api/signup', { username: 'str_' + sfx, password: 'password123', email: `str_${sfx}@example.com` })).ledgers.length, 1);
 assert.equal((await stranger.call('GET', `/api/ledgers/${L}/transactions?from=${month}-01&to=${last}`, undefined, { raw: true })).status, 404); log('non-members cannot read a budget');
 const inv = await eli.call('POST', `/api/ledgers/${L}/invites`, {});
 const info = await new Client().call('GET', `/api/invites/${inv.token}`);
 assert.equal(info.inviter, 'Eli'); log('invite link previews the budget');
-const p = await partner.call('POST', '/api/signup', { username: 'par_' + sfx, password: 'password123', display_name: 'Partner', email: 'par@example.com', invite: inv.token });
+const p = await partner.call('POST', '/api/signup', { username: 'par_' + sfx, password: 'password123', display_name: 'Partner', email: `par_${sfx}@example.com`, invite: inv.token });
 assert.equal(p.ledgers.length, 1); assert.equal(p.ledgers[0].id, L); log('signing up through an invite joins the budget');
 const plist = (await partner.call('GET', `/api/ledgers/${L}/transactions?from=${month}-01&to=${last}`)).transactions;
 assert.equal(plist.length, 3); log('partner sees the shared entries');
@@ -128,24 +128,24 @@ await new Client().call('POST', '/api/login', { username: 'eli_' + sfx, password
 
 // forgot password (email OTP). Email isn't configured locally, so we plant a known code for the test.
 const reset = new Client(), uname = 'eli_' + sfx, eliId = r.user.id;
-const plant = (code, { expires = Date.now() + 600000, attempts = 0 } = {}) => {
+const plant = (code, { expires = Date.now() + 600000 } = {}) => {
   const hash = otpHash(eliId, code);
   return hash.then((h) => execFileSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'budget-up', '--local', '--command',
-    `INSERT OR REPLACE INTO password_resets (user_id,code_hash,expires_at,attempts,sent_at,window_start,sent_count) VALUES ('${eliId}','${h}',${expires},${attempts},${Date.now()},${Date.now()},1)`],
+    `INSERT OR REPLACE INTO password_resets (user_id,code_hash,expires_at,attempts,sent_at,window_start,sent_count) VALUES ('${eliId}','${h}',${expires},0,${Date.now()},${Date.now()},1)`],
     { stdio: 'pipe' }));
 };
-const same = JSON.stringify(await reset.call('POST', '/api/forgot', { identifier: uname }));
-assert.equal(same, JSON.stringify(await reset.call('POST', '/api/forgot', { identifier: 'nobody_' + sfx }))); log('forgot gives the same answer for real and unknown accounts');
+assert.equal((await reset.call('POST', '/api/forgot', { identifier: uname }, { raw: true })).status, 502); log('forgot says so when the email cannot be sent');
+assert.deepEqual(await reset.call('POST', '/api/forgot', { identifier: 'nobody_' + sfx }), { ok: true }); log('forgot does not complain about an unknown account');
+assert.equal((await new Client().call('POST', '/api/signup', { username: 'dup_' + sfx, password: 'password123', email: `ELI_${sfx}@example.com` }, { raw: true })).status, 409); log('one account per email');
 assert.equal((await reset.call('POST', '/api/reset', { identifier: uname, code: '000000', password: 'brandnew789' }, { raw: true })).status, 400); log('reset with no/wrong code is rejected');
-await plant('424242', { attempts: 5 });
-assert.equal((await reset.call('POST', '/api/reset', { identifier: uname, code: '424242', password: 'brandnew789' }, { raw: true })).status, 400); log('code is locked after 5 wrong tries');
 await plant('424242', { expires: Date.now() - 1000 });
 assert.equal((await reset.call('POST', '/api/reset', { identifier: uname, code: '424242', password: 'brandnew789' }, { raw: true })).status, 400); log('expired code is rejected');
 await plant('424242');
 assert.equal((await reset.call('POST', '/api/reset', { identifier: uname, code: '111111', password: 'brandnew789' }, { raw: true })).status, 400); log('wrong code is rejected');
+for (let i = 0; i < 6; i++) await reset.call('POST', '/api/reset', { identifier: uname, code: '111111', password: 'brandnew789' }, { raw: true });
 assert.equal((await reset.call('POST', '/api/reset', { identifier: uname, code: '424242', password: 'short' }, { raw: true })).status, 400); log('short new password is rejected');
 const rr = await reset.call('POST', '/api/reset', { identifier: uname, code: '424242', password: 'brandnew789' });
-assert.equal(rr.user.username, uname); log('right code resets the password and logs you in');
+assert.equal(rr.user.username, uname); log('right code works after 7 wrong ones, resets the password and logs you in');
 assert.equal((await reset.call('GET', '/api/me')).user.username, uname); log('reset session works');
 assert.equal((await reset.call('POST', '/api/reset', { identifier: uname, code: '424242', password: 'another1234' }, { raw: true })).status, 400); log('code works only once');
 assert.equal((await eli.call('GET', '/api/me')).user, null); log('reset signs out other devices');

@@ -26,6 +26,17 @@ export function money(agorot, kind = '') {
   return html`<span class="amt ${kind} ${neg ? 'neg' : ''}" dir="ltr">${agorot < 0 ? '-' : ''}₪${fmtAmount(Math.abs(agorot))}</span>`;
 }
 
+/** Shrink amounts that are too wide for their box (the Income / Spent / Balance tiles). The rest keep their size. */
+export function fitAmounts(root = document) {
+  root.querySelectorAll('.tile .amt').forEach((a) => {
+    a.style.fontSize = '';
+    if (a.scrollWidth <= a.clientWidth) return;
+    let size = parseFloat(getComputedStyle(a).fontSize);
+    while (a.scrollWidth > a.clientWidth && size > 9) { size -= 0.5; a.style.fontSize = `${size}px`; }
+  });
+}
+window.addEventListener('resize', () => fitAmounts());
+
 // ---------- dates ----------
 const pad = (n) => String(n).padStart(2, '0');
 export const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };

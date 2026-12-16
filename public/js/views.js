@@ -4,7 +4,7 @@ import { get, post, patch, del } from './api.js';
 import { buildTree, addMonths, monthLabel, MONTH_NAMES, sumBy, fmtAmount } from './aggregate.js';
 import {
   html, render, ut, money, HE_MAASER, todayStr, monthRange, yearRange, dayParts, dayHeading,
-  openSheet, confirmSheet, toast, withBusy,
+  openSheet, confirmSheet, toast, withBusy, fitAmounts,
 } from './ui.js';
 
 S.txById = new Map();
@@ -13,17 +13,19 @@ const rerender = () => S.rerender && S.rerender();
 // ---------------------------------------------------------------- data
 export async function loadCategories(force = false) {
   if (!force && S.categories.length) return S.categories;
-  S.categories = (await get(`/api/ledgers/${S.ledgerId}/categories`)).categories;
-  return S.categories;
+  const id = S.ledgerId;
+  const { categories } = await get(`/api/ledgers/${id}/categories`);
+  if (id === S.ledgerId) S.categories = categories; // unless they switched budget meanwhile
+  return categories;
 }
 
 export async function loadTx(from, to) {
-  const key = `${S.ledgerId}|${from}|${to}`;
-  if (!S.cache.has(key)) {
+  const key = `${S.ledgerId}|${from}|${to}`, cache = S.cache;
+  if (!cache.has(key)) {
     const { transactions } = await get(`/api/ledgers/${S.ledgerId}/transactions?from=${from}&to=${to}`);
-    S.cache.set(key, transactions);
+    cache.set(key, transactions);
   }
-  const list = S.cache.get(key);
+  const list = cache.get(key);
   list.forEach((t) => S.txById.set(t.id, t));
   return list;
 }
@@ -113,13 +115,6 @@ export async function openEntrySheet({ type, tx } = {}) {
   });
 }
 
-function bindTxClicks(el) {
-  el.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-act="edit-tx"]');
-    if (b) openEntrySheet({ tx: S.txById.get(b.dataset.id) });
-  });
-}
-
 /** Maaser can be turned off per budget (Settings → מעשר). It is still worked out behind the scenes. */
 export const maaserOn = () => { const l = ledger(); return !l || l.maaser_enabled === undefined || !!l.maaser_enabled; };
 
@@ -154,8 +149,9 @@ export async function viewHome(el) {
     if (!a) return;
     if (a.dataset.act === 'add-income') openEntrySheet({ type: 'income' });
     if (a.dataset.act === 'add-expense') openEntrySheet({ type: 'expense' });
+    if (a.dataset.act === 'edit-tx') openEntrySheet({ tx: S.txById.get(a.dataset.id) });
   };
-  bindTxClicks(el);
+  fitAmounts(el);
   if (maaserOn()) get(`/api/ledgers/${S.ledgerId}/maaser`).then((m) => {
     const t = el.querySelector('#maaser-amt');
     if (t) render(t, money(m.maaser.left, 'maaser'));
@@ -177,9 +173,14 @@ export async function viewView(el) {
   await loadCategories();
   const body = () => el.querySelector('#view-body');
 
+  let latest = 0;
   async function load() {
     const r = v.period === 'month' ? monthRange(v.month) : yearRange(v.year);
-    try { v.tx = await loadTx(r.from, r.to); } catch (e) { toast(e.message, true); v.tx = []; }
+    const mine = ++latest;
+    let tx = [];
+    try { tx = await loadTx(r.from, r.to); } catch (e) { if (mine === latest) toast(e.message, true); }
+    if (mine !== latest) return; // they moved on to another month while this was loading
+    v.tx = tx;
     draw();
   }
 
@@ -235,6 +236,7 @@ export async function viewView(el) {
         <div class="card" style="overflow:hidden"><button class="row-link" data-act="income-list" ${inc.length ? '' : 'disabled'}>
           <span>All income</span><span>${money(incTotal, 'income')} <span class="chev">›</span></span></button></div>` : ''}
     `);
+    fitAmounts(el);
   }
 
   function yearTable(v) {
@@ -351,11 +353,16 @@ export async function viewHistory(el) {
     }
     render(box, html`${days.map((d) => html`<div class="day-head">${dayHeading(d.date)}</div>${d.items.map((t) => txRow(t))}`)}`);
   }
+  let latest = 0;
   async function load() {
+    const mine = ++latest;
     el.querySelector('#h-input').value = h.month;
     el.querySelector('.month-label').firstChild.textContent = `${monthLabel(h.month)} `;
     render(el.querySelector('#h-list'), spinner);
-    try { list = await loadTx(...Object.values(monthRange(h.month))); } catch (e) { toast(e.message, true); list = []; }
+    let tx = [];
+    try { tx = await loadTx(...Object.values(monthRange(h.month))); } catch (e) { if (mine === latest) toast(e.message, true); }
+    if (mine !== latest) return; // they moved on to another month while this was loading
+    list = tx;
     draw();
   }
   el.onclick = (e) => {
@@ -368,10 +375,10 @@ export async function viewHistory(el) {
       el.querySelectorAll('[data-act=htype]').forEach((b) => b.classList.toggle('on', b.dataset.v === h.type));
       draw();
     }
+    if (a.dataset.act === 'edit-tx') openEntrySheet({ tx: S.txById.get(a.dataset.id) });
   };
   el.onchange = (e) => { if (e.target.id === 'h-input' && e.target.value) { h.month = e.target.value; load(); } };
   el.oninput = (e) => { if (e.target.id === 'h-q') { h.q = e.target.value; draw(); } };
-  bindTxClicks(el);
   await load();
 }
 

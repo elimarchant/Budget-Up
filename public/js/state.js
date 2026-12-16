@@ -10,7 +10,8 @@ export const S = {
 };
 
 export const ledger = () => S.ledgers.find((l) => l.id === S.ledgerId) || null;
-export const clearCache = () => S.cache.clear();
+// A new map, so a slow answer from before the change lands in the old one.
+export const clearCache = () => { S.cache = new Map(); };
 
 export function setLedger(id) {
   S.ledgerId = id;

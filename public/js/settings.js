@@ -291,7 +291,7 @@ async function viewSharing(el) {
         const name = await promptSheet({ title: 'Rename budget', label: 'Name', value: ledger().name, max: 60 });
         if (name) { S.ledgers = (await patch(L(), { name })).ledgers; rerender(); }
       } else if (act === 'remove') {
-        if (await confirmSheet({ title: `Remove ${a.dataset.name}?`, message: 'They will no longer see this budget. Their past entries stay.', confirmLabel: 'Remove' })) {
+        if (await confirmSheet({ title: `Remove ${a.dataset.name}?`, message: 'They will no longer see this budget. Their past entries stay. Any open invite links stop working.', confirmLabel: 'Remove' })) {
           await del(`${L()}/members/${a.dataset.id}`); toast('Removed'); draw();
         }
       } else if (act === 'switch') { setLedger(a.dataset.id); rerender(); }

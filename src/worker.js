@@ -1,9 +1,9 @@
 // Budget Up API (Cloudflare Worker + D1). Static app files are served by the assets binding.
 import {
   HttpError, json, uuid, nowIso, randomToken, sha256Hex, hashPassword, safeEqual,
-  str, amountToAgorot, dateStr, monthStr, oneOf, validEmail, todayIL, randomOtp, otpHash,
+  str, amountToAgorot, dateStr, entryDate, monthStr, oneOf, validEmail, todayIL, randomOtp, otpHash,
 } from './lib.js';
-import { sendUserSummary, maaserFor, sendMail, buildResetEmail } from './email.js';
+import { sendUserSummary, maaserFor, sendMail, buildResetEmail, SEND_FAILED } from './email.js';
 import { addMonths, isSummaryDay } from '../public/js/aggregate.js';
 
 const COOKIE = 'bu_session';
@@ -128,13 +128,36 @@ async function acceptInvite(env, token, userId) {
   return inv.ledger_id;
 }
 
+/** For log in and password reset: a dead invite link must not keep people out of their account. */
+async function joinIfInvited(env, invite, userId) {
+  if (!invite) return {};
+  try { return { joined_ledger: await acceptInvite(env, String(invite), userId) }; } catch (e) {
+    if (e instanceof HttpError) return { invite_error: e.message };
+    throw e;
+  }
+}
+
+const EMAIL_TAKEN = 'That email already has an account. Log in, or use "Forgot password?"';
+const emailTaken = async (env, email, exceptId = '') =>
+  !!(await first(env, 'SELECT 1 AS x FROM users WHERE lower(email)=lower(?) AND id<>?', email, exceptId));
+
 route('POST', '/api/signup', async (c) => {
   const b = c.body;
-  const username = str(b.username, { min: 3, max: 30, field: 'Username' }).toLowerCase();
-  if (!/^[a-z0-9_.-]+$/.test(username)) throw new HttpError(400, 'Username can use letters, numbers, . _ and -');
-  const password = str(b.password, { min: 8, max: 200, field: 'Password' });
-  const display = str(b.display_name || username, { min: 1, max: 40, field: 'Name' });
-  const email = validEmail(b.email, { required: true });
+  // Check everything first, so people see all the problems at once.
+  const problems = [];
+  const check = (fn) => { try { return fn(); } catch (e) { if (!(e instanceof HttpError)) throw e; problems.push(e.message); return null; } };
+  const username = check(() => {
+    const u = str(b.username, { min: 3, max: 30, field: 'Username' }).toLowerCase();
+    if (!/^[a-z0-9_.-]+$/.test(u)) throw new HttpError(400, 'Username can only have English letters, numbers, . _ and - (no spaces)');
+    return u;
+  });
+  const password = check(() => str(b.password, { min: 8, max: 200, field: 'Password' }));
+  const display = check(() => str(b.display_name || username || '-', { min: 1, max: 40, field: 'Name' }));
+  const email = check(() => validEmail(b.email, { required: true }));
+  const invalid = problems.length;
+  if (username && await first(c.env, 'SELECT 1 AS x FROM users WHERE username=?', username)) problems.push('That username is taken');
+  if (email && await emailTaken(c.env, email)) problems.push(EMAIL_TAKEN);
+  if (problems.length) throw new HttpError(invalid ? 400 : 409, problems.join('\n'));
   let inviteLedger = null;
   if (b.invite) {
     const inv = await first(c.env, 'SELECT * FROM invites WHERE token=?', String(b.invite));
@@ -144,8 +167,11 @@ route('POST', '/api/signup', async (c) => {
   const { hash, salt } = await hashPassword(password);
   const id = uuid();
   try {
-    await run(c.env, 'INSERT INTO users (id,username,display_name,email,pw_hash,pw_salt,created_at) VALUES (?,?,?,?,?,?,?)',
-      id, username, display, email || null, hash, salt, nowIso());
+    // One account per email, checked again inside the insert in case two sign-ups arrive together.
+    const added = await run(c.env, `INSERT INTO users (id,username,display_name,email,pw_hash,pw_salt,created_at)
+      SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(email)=lower(?4))`,
+      id, username, display, email, hash, salt, nowIso());
+    if (!added.meta.changes) throw new HttpError(409, EMAIL_TAKEN);
   } catch (e) {
     if (String(e).includes('UNIQUE')) throw new HttpError(409, 'That username is taken');
     throw e;
@@ -156,84 +182,97 @@ route('POST', '/api/signup', async (c) => {
   return startSession(c, id, { joined_ledger: ledgerId });
 }, { auth: false });
 
+/**
+ * People can try as often as they like; this only stops programs that guess very fast.
+ * Counted in the same statement that checks, so many tries sent at once can't slip through.
+ */
+const TRIES_PER_MINUTE = 10;
+async function countTry(c, key) {
+  const now = Date.now();
+  await run(c.env, 'DELETE FROM login_attempts WHERE at<?', now - 864e5);
+  const r = await run(c.env, `INSERT INTO login_attempts (username,ip,at) SELECT ?1,?2,?3
+    WHERE (SELECT COUNT(*) FROM login_attempts WHERE username=?1 AND at>?4) < ?5`,
+    key, c.req.headers.get('cf-connecting-ip'), now, now - 60 * 1000, TRIES_PER_MINUTE);
+  if (!r.meta.changes) throw new HttpError(429, 'That was a lot of tries at once. Wait a minute and try again.');
+}
+const tryKey = (u, identifier) => (u ? u.username : String(identifier || '').trim().toLowerCase());
+
 route('POST', '/api/login', async (c) => {
-  const username = str(c.body.username, { max: 30 }).toLowerCase();
-  const password = str(c.body.password, { max: 200 });
-  const since = Date.now() - 15 * 60 * 1000;
-  const recent = await first(c.env, 'SELECT COUNT(*) AS n FROM login_attempts WHERE username=? AND at>?', username, since);
-  if (recent.n >= 8) throw new HttpError(429, 'Too many attempts. Try again in a few minutes.');
-  const u = await first(c.env, 'SELECT * FROM users WHERE username=?', username);
+  const password = str(c.body.password, { max: 200, field: 'Password' });
+  const u = await findAccount(c.env, c.body.username);
+  const key = tryKey(u, c.body.username);
+  await countTry(c, key);
   const { hash } = await hashPassword(password, u ? u.pw_salt : btoa('0000000000000000'));
-  if (!u || !safeEqual(hash, u.pw_hash)) {
-    await run(c.env, 'INSERT INTO login_attempts (username,ip,at) VALUES (?,?,?)', username, c.req.headers.get('cf-connecting-ip'), Date.now());
-    await run(c.env, 'DELETE FROM login_attempts WHERE at<?', Date.now() - 864e5);
-    throw new HttpError(401, 'Wrong username or password');
-  }
-  await run(c.env, 'DELETE FROM login_attempts WHERE username=?', username);
-  let joined = null;
-  if (c.body.invite) joined = await acceptInvite(c.env, String(c.body.invite), u.id);
-  return startSession(c, u.id, { joined_ledger: joined });
+  if (!u || !safeEqual(hash, u.pw_hash)) throw new HttpError(401, 'Wrong username or password');
+  await run(c.env, 'DELETE FROM login_attempts WHERE username=?', key);
+  return startSession(c, u.id, await joinIfInvited(c.env, c.body.invite, u.id));
 }, { auth: false });
 
 // ---- forgot password (email one-time code)
-const OTP_TTL_MS = 15 * 60 * 1000, OTP_MAX_TRIES = 5, OTP_RESEND_MS = 60 * 1000, OTP_HOUR_MS = 60 * 60 * 1000, OTP_PER_HOUR = 5;
-const BAD_CODE = 'That code is wrong or has expired. Request a new one.';
+const OTP_TTL_MS = 15 * 60 * 1000, OTP_RESEND_MS = 60 * 1000, OTP_HOUR_MS = 60 * 60 * 1000, OTP_PER_HOUR = 5;
+const BAD_CODE = 'That code is wrong. Check it and try again.';
+const OLD_CODE = 'That code has expired. Send a new one.';
 
-/** Find the account by username or email (same deterministic pick for "forgot" and "reset"). */
+/** Find the account by username or email (the same pick for log in, "forgot" and "reset"). */
 async function findAccount(env, identifier) {
-  const id = str(identifier, { max: 254 }).toLowerCase();
+  const id = str(identifier, { max: 254, field: 'Username or email' }).toLowerCase();
   if (!id) return null;
   return first(env, `SELECT * FROM users WHERE username=?1 OR lower(email)=?1
                       ORDER BY (username=?1) DESC, created_at LIMIT 1`, id);
 }
 
 route('POST', '/api/forgot', async (c) => {
+  str(c.body.identifier, { min: 1, max: 254, field: 'Username or email' });
   const u = await findAccount(c.env, c.body.identifier);
-  // Always the same answer, so this can't be used to find out which accounts exist.
-  const answer = json({ ok: true });
-  if (!u || !u.email) return answer;
+  if (!u || !u.email) return json({ ok: true }); // the page says "if that account exists"
   const now = Date.now();
   const prev = await first(c.env, 'SELECT * FROM password_resets WHERE user_id=?', u.id);
   let windowStart = now, count = 1;
   if (prev) {
-    if (now - prev.sent_at < OTP_RESEND_MS) return answer;
+    const wait = OTP_RESEND_MS - (now - prev.sent_at);
+    if (wait > 0) return json({ ok: true, note: `We already sent you a code a moment ago. Use that one, or ask for a new one in ${Math.ceil(wait / 1000)} seconds.` });
     if (now - prev.window_start < OTP_HOUR_MS) {
-      if (prev.sent_count >= OTP_PER_HOUR) return answer;
+      if (prev.sent_count >= OTP_PER_HOUR) {
+        const mins = Math.ceil((OTP_HOUR_MS - (now - prev.window_start)) / 60000);
+        return json({ ok: true, note: `No new code was sent: you already asked for ${OTP_PER_HOUR} in the last hour. Use the latest one, or ask again in ${mins} minutes.` });
+      }
       windowStart = prev.window_start; count = prev.sent_count + 1;
     }
   }
   const code = randomOtp();
-  await run(c.env, `INSERT INTO password_resets (user_id,code_hash,expires_at,attempts,sent_at,window_start,sent_count)
+  const save = (r) => run(c.env, `INSERT INTO password_resets (user_id,code_hash,expires_at,attempts,sent_at,window_start,sent_count)
                     VALUES (?,?,?,0,?,?,?)
                     ON CONFLICT(user_id) DO UPDATE SET code_hash=excluded.code_hash, expires_at=excluded.expires_at,
                       attempts=0, sent_at=excluded.sent_at, window_start=excluded.window_start, sent_count=excluded.sent_count`,
-    u.id, await otpHash(u.id, code), now + OTP_TTL_MS, now, windowStart, count);
+    u.id, r.code_hash, r.expires_at, r.sent_at, r.window_start, r.sent_count);
+  await save({ code_hash: await otpHash(u.id, code), expires_at: now + OTP_TTL_MS, sent_at: now, window_start: windowStart, sent_count: count });
   const r = await sendMail(c.env, { to: u.email, ...buildResetEmail({ name: u.display_name, username: u.username, code }) });
-  if (!r.ok) console.log('Could not send reset code to user', u.id);
-  return answer;
+  if (!r.ok) {
+    console.log('Could not send reset code to user', u.id);
+    // Put things back as they were, so they can ask again straight away.
+    if (prev) await save(prev); else await run(c.env, 'DELETE FROM password_resets WHERE user_id=?', u.id);
+    throw new HttpError(502, 'We could not send the email. Please try again.');
+  }
+  return json({ ok: true });
 }, { auth: false });
 
 route('POST', '/api/reset', async (c) => {
   const password = str(c.body.password, { min: 8, max: 200, field: 'New password' });
-  const code = str(c.body.code, { max: 12 }).replace(/\s/g, '');
+  const code = str(c.body.code, { min: 1, max: 40, field: 'Code' }).replace(/\D/g, '');
   const u = await findAccount(c.env, c.body.identifier);
   const row = u && await first(c.env, 'SELECT * FROM password_resets WHERE user_id=?', u.id);
-  if (!row || row.expires_at < Date.now() || row.attempts >= OTP_MAX_TRIES) {
-    if (row) await run(c.env, 'DELETE FROM password_resets WHERE user_id=?', u.id);
-    throw new HttpError(400, BAD_CODE);
-  }
-  if (!safeEqual(await otpHash(u.id, code), row.code_hash)) {
-    await run(c.env, 'UPDATE password_resets SET attempts=attempts+1 WHERE user_id=?', u.id);
-    throw new HttpError(400, BAD_CODE);
-  }
+  await countTry(c, `reset:${tryKey(u, c.body.identifier)}`);
+  // The row is kept after a wrong code, so the limits on how many codes are emailed still count.
+  if (!row || !safeEqual(await otpHash(u.id, code), row.code_hash)) throw new HttpError(400, BAD_CODE);
+  if (row.expires_at < Date.now()) throw new HttpError(400, OLD_CODE);
   const next = await hashPassword(password);
   await env_batch(c.env, [
     stmt(c.env, 'UPDATE users SET pw_hash=?, pw_salt=? WHERE id=?', next.hash, next.salt, u.id),
     stmt(c.env, 'DELETE FROM sessions WHERE user_id=?', u.id), // sign out every device
     stmt(c.env, 'DELETE FROM password_resets WHERE user_id=?', u.id),
-    stmt(c.env, 'DELETE FROM login_attempts WHERE username=?', u.username),
+    stmt(c.env, 'DELETE FROM login_attempts WHERE username IN (?,?)', u.username, `reset:${u.username}`),
   ]);
-  return startSession(c, u.id);
+  return startSession(c, u.id, await joinIfInvited(c.env, c.body.invite, u.id));
 }, { auth: false });
 
 route('POST', '/api/logout', async (c) => {
@@ -261,7 +300,12 @@ route('PATCH', '/api/me', async (c) => {
     day = Number(b.email_day);
     if (!Number.isInteger(day) || day < 1 || day > 31) throw new HttpError(400, 'Pick a day between 1 and 31');
   }
-  await run(c.env, 'UPDATE users SET display_name=?, email=?, email_summary=?, email_day=? WHERE id=?', name, email || null, summary, day, c.user.id);
+  // Leaving the email as it was is always fine, so older accounts that share one can still save the rest.
+  const sameEmail = email.toLowerCase() === (c.user.email || '').toLowerCase() ? 1 : 0;
+  const saved = await run(c.env, `UPDATE users SET display_name=?1, email=?2, email_summary=?3, email_day=?4 WHERE id=?5
+    AND (?6=1 OR NOT EXISTS (SELECT 1 FROM users o WHERE lower(o.email)=lower(?2) AND o.id<>?5))`,
+    name, email || null, summary, day, c.user.id, sameEmail);
+  if (!saved.meta.changes) throw new HttpError(409, 'That email already belongs to another account');
   const u = await first(c.env, 'SELECT * FROM users WHERE id=?', c.user.id);
   return json({ user: publicUser(u) });
 });
@@ -269,7 +313,7 @@ route('PATCH', '/api/me', async (c) => {
 route('POST', '/api/me/password', async (c) => {
   const u = await first(c.env, 'SELECT * FROM users WHERE id=?', c.user.id);
   const { hash } = await hashPassword(str(c.body.current, { max: 200 }), u.pw_salt);
-  if (!safeEqual(hash, u.pw_hash)) throw new HttpError(401, 'Current password is wrong');
+  if (!safeEqual(hash, u.pw_hash)) throw new HttpError(400, 'Current password is wrong') /* not 401: that means signed out */;
   const next = await hashPassword(str(c.body.next, { min: 8, max: 200, field: 'New password' }));
   const keep = await sha256Hex(c.user._token);
   await env_batch(c.env, [
@@ -368,7 +412,10 @@ route('DELETE', '/api/ledgers/:id/members/:uid', async (c) => {
   const target = await first(c.env, 'SELECT role FROM members WHERE ledger_id=? AND user_id=?', c.params.id, c.params.uid);
   if (!target) throw new HttpError(404, 'Not a member');
   if (target.role === 'owner') throw new HttpError(400, 'The owner cannot leave. Delete the budget instead.');
-  await run(c.env, 'DELETE FROM members WHERE ledger_id=? AND user_id=?', c.params.id, c.params.uid);
+  const stmts = [stmt(c.env, 'DELETE FROM members WHERE ledger_id=? AND user_id=?', c.params.id, c.params.uid)];
+  // Someone who was removed may still have a link, so open links stop working too.
+  if (!self) stmts.push(stmt(c.env, 'DELETE FROM invites WHERE ledger_id=?', c.params.id));
+  await env_batch(c.env, stmts);
   return json({ ledgers: await userLedgers(c.env, c.user.id) });
 });
 
@@ -415,7 +462,10 @@ route('PATCH', '/api/categories/:cid', async (c) => {
     }
   }
   if (c.body.sort !== undefined) sort = Number(c.body.sort) | 0;
-  await run(c.env, 'UPDATE categories SET name=?, parent_id=?, sort=? WHERE id=?', name, parentId, sort, cat.id);
+  const stmts = [stmt(c.env, 'UPDATE categories SET name=?, parent_id=?, sort=? WHERE id=?', name, parentId, sort, cat.id)];
+  // Its removed subcategories move along, so their past spending still shows in reports.
+  if (parentId && parentId !== cat.parent_id) stmts.push(stmt(c.env, 'UPDATE categories SET parent_id=? WHERE parent_id=?', parentId, cat.id));
+  await env_batch(c.env, stmts);
   return json({ categories: await catList(c.env, cat.ledger_id) });
 });
 
@@ -446,7 +496,8 @@ async function readTx(c, ledgerId, existing) {
   const b = c.body;
   const type = existing ? existing.type : oneOf(b.type, ['income', 'expense'], 'type');
   const amount = b.amount !== undefined || !existing ? amountToAgorot(b.amount) : existing.amount;
-  const date = b.date !== undefined || !existing ? dateStr(b.date) : existing.date;
+  // An older entry can still be edited as long as its date is left alone.
+  const date = existing && (b.date === undefined || b.date === existing.date) ? existing.date : entryDate(b.date);
   const comment = b.comment !== undefined ? str(b.comment, { max: 200, field: 'Comment' }) : (existing ? existing.comment : '');
   let categoryId = null;
   if (type === 'expense') {
@@ -578,7 +629,7 @@ route('PATCH', '/api/ledgers/:id/maaser', async (c) => {
 route('POST', '/api/ledgers/:id/maaser/gives', async (c) => {
   await requireMember(c.env, c.params.id, c.user.id);
   await run(c.env, 'INSERT INTO maaser_gives (id,ledger_id,amount,date,comment,created_by,created_at) VALUES (?,?,?,?,?,?,?)',
-    uuid(), c.params.id, amountToAgorot(c.body.amount), dateStr(c.body.date), str(c.body.comment, { max: 200, field: 'Comment' }),
+    uuid(), c.params.id, amountToAgorot(c.body.amount), entryDate(c.body.date), str(c.body.comment, { max: 200, field: 'Comment' }),
     c.user.id, nowIso());
   return json(await maaserPayload(c.env, c.params.id));
 });
@@ -628,11 +679,16 @@ async function monthly(env) {
   for (const l of await all(env, 'SELECT id FROM ledgers')) await ensureDefaults(env, l.id, thisMonth);
   const users = await all(env, "SELECT * FROM users WHERE email IS NOT NULL AND email<>'' AND email_summary=1");
   for (const u of users) {
-    if (!isSummaryDay(u.email_day || 1, today)) continue; // each user picks their own day (default: the 1st)
-    try {
-      const r = await sendUserSummary(env, u, prev, today);
-      console.log('summary', u.username, prev, r.reason || (r.ok ? 'sent' : 'failed'));
-    } catch (e) { console.log('summary failed for', u.username, e && e.stack || e); }
+    // Last month's, if today is the day they picked (default: the 1st), plus any recent one that failed to send.
+    const months = new Set((await all(env, 'SELECT month FROM summary_log WHERE user_id=? AND sent_at=? AND month>=?',
+      u.id, SEND_FAILED, addMonths(thisMonth, -2))).map((r) => r.month));
+    if (isSummaryDay(u.email_day || 1, today)) months.add(prev);
+    for (const month of months) {
+      try {
+        const r = await sendUserSummary(env, u, month, today);
+        console.log('summary', u.username, month, r.reason || (r.ok ? 'sent' : 'failed'));
+      } catch (e) { console.log('summary failed for', u.username, e && e.stack || e); }
+    }
   }
 }
 

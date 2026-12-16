@@ -122,21 +122,30 @@ export async function sendMail(env, { to, subject, html, text }) {
     console.log('No email provider configured - skipping email to', to);
     return { ok: false, skipped: true };
   }
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ from: env.MAIL_FROM, to: [to], subject, html, text }),
-  });
-  if (!res.ok) console.log('Email failed', res.status, await res.text());
-  return { ok: res.ok };
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ from: env.MAIL_FROM, to: [to], subject, html, text }),
+    });
+    if (!res.ok) console.log('Email failed', res.status, await res.text());
+    return { ok: res.ok };
+  } catch (e) {
+    console.log('Email failed', e && e.message || e);
+    return { ok: false };
+  }
 }
+
+/** summary_log.sent_at of an email that failed to send: the daily job tries it again. */
+export const SEND_FAILED = '';
 
 /** Build + send one user's summary for `month` covering every ledger they belong to. */
 export async function sendUserSummary(env, user, month, today, { force = false, soFar = false } = {}) {
   if (!user.email) return { ok: false, reason: 'no-email' };
   if (!force) {
-    const claimed = await env.DB.prepare('INSERT OR IGNORE INTO summary_log (user_id,month,sent_at) VALUES (?,?,?)')
-      .bind(user.id, month, nowIso()).run();
+    const claimed = await env.DB.prepare(`INSERT INTO summary_log (user_id,month,sent_at) VALUES (?,?,?)
+      ON CONFLICT(user_id,month) DO UPDATE SET sent_at=excluded.sent_at WHERE summary_log.sent_at=?`)
+      .bind(user.id, month, nowIso(), SEND_FAILED).run();
     if (!claimed.meta.changes) return { ok: false, reason: 'already-sent' };
   }
   const ledgers = (await env.DB.prepare(
@@ -152,6 +161,9 @@ export async function sendUserSummary(env, user, month, today, { force = false, 
   if (!sections.length) return { ok: false, reason: 'nothing-to-report' };
   const mail = buildEmail({ name: user.display_name, month, sections, soFar, today });
   const r = await sendMail(env, { to: user.email, ...mail });
-  if (!r.ok && !force) await env.DB.prepare('DELETE FROM summary_log WHERE user_id=? AND month=?').bind(user.id, month).run();
+  if (!r.ok && !force) {
+    if (r.skipped) await env.DB.prepare('DELETE FROM summary_log WHERE user_id=? AND month=?').bind(user.id, month).run();
+    else await env.DB.prepare('UPDATE summary_log SET sent_at=? WHERE user_id=? AND month=?').bind(SEND_FAILED, user.id, month).run();
+  }
   return { ok: r.ok, reason: r.skipped ? 'email-not-configured' : r.ok ? 'sent' : 'send-failed' };
 }
