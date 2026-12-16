@@ -1,4 +1,4 @@
-// Settings: categories, default (recurring) items, sharing & budgets, account. Also the budget switcher.
+// Settings: categories, default (recurring) items, sharing & budgets, account, help. Also the budget switcher.
 import { S, ledger, setLedger, clearCache } from './state.js';
 import { get, post, patch, del } from './api.js';
 import { html, render, ut, money, openSheet, confirmSheet, toast, withBusy, HE_MAASER } from './ui.js';
@@ -65,6 +65,7 @@ export async function viewSettings(el, sub) {
   if (sub === 'sharing') return viewSharing(el);
   if (sub === 'account') return viewAccount(el);
   if (sub === 'maaser') return viewMaaserSettings(el);
+  if (sub === 'help') return viewHelp(el);
   const row = (href, ico, title, desc) => html`<a class="row-link" href="${href}" style="text-decoration:none;color:inherit">
     <span><span style="font-size:1.3rem;margin-right:10px">${ico}</span><b>${title}</b><br><span class="muted small" style="margin-left:34px">${desc}</span></span><span class="chev">›</span></a>`;
   render(el, html`<div class="page-head"><h1>Settings</h1></div>
@@ -74,6 +75,7 @@ export async function viewSettings(el, sub) {
       ${row('#/settings/sharing', '👥', 'Sharing & budgets', 'Invite people, switch or rename budgets')}
       ${row('#/settings/maaser', '🤲', HE_MAASER, 'Turn on or off, and choose the percentage')}
       ${row('#/settings/account', '👤', 'Account', 'Your name, email, monthly summary, password')}
+      ${row('#/settings/help', '❓', 'Help', 'How everything works')}
     </div>`);
   el.onclick = null;
 }
@@ -387,4 +389,37 @@ async function viewAccount(el) {
   el.onclick = null;
 }
 
+// ---------------------------------------------------------------- help (Q&A)
+const HELP = [
+  [html`How do I add, fix or delete an entry?`, html`
+    <p>An entry is any expense or income you've added. To add one, tap <b>+ Income</b> or <b>+ Expense</b> on Home, fill in the amount and save.</p>
+    <p>To fix one, just tap it in the list on Home, make your changes and tap <b>Save</b>. To remove it, tap <b>Delete</b>. Home shows your latest entries from this month; you'll find older ones in <b>Edit entries</b>.</p>`],
+  [html`How do I see past months?`, html`
+    <p>Go to <b>View</b> and use the arrows to move between months, or switch to <b>Year</b>. Tap a category to see what's inside it.</p>`],
+  [html`How do I change the categories?`, html`
+    <p>Go to <b>Settings → Categories</b>. You can add, rename, move or remove categories, and add subcategories inside them (like Food → Snacks). If you remove one, your past entries keep it, but any default expenses using it are removed too.</p>`],
+  [html`What are default expenses?`, html`
+    <p>Things that are the same every month, like rent, bills or your salary. Set them up once in <b>Settings → Make default expenses</b>. They're added for this month right away, then on the 1st of every month. Deleting one doesn't change entries that were already added.</p>`],
+  [html`How does ${HE_MAASER} work?`, html`
+    <p>The app takes a percentage of your income (10% by default) and shows how much you have left to give. When you give, tap <b>Give ${HE_MAASER}</b> to record it. The balance carries over each month: anything you haven't given stays, and anything extra counts toward the future.</p>`],
+  [html`Can I change the ${HE_MAASER} percentage or turn it off?`, html`
+    <p>Yes, in <b>Settings → ${HE_MAASER}</b>. A new percentage starts from this month, unless you choose to use it for past months too. If you turn it off, it's hidden but still calculated, so it's up to date if you turn it back on. This affects everyone in the budget.</p>`],
+  [html`How does the monthly email work?`, html`
+    <p>On the 1st, you get a summary of last month for all your budgets. In <b>Settings → Account</b> you can pick a different day, turn it off, or send yourself this month's summary so far. Can't find it? Check your spam folder.</p>`],
+  [html`How do I share a budget?`, html`
+    <p>Go to <b>Settings → Sharing & budgets → Invite someone</b> and send them the link, which works for 14 days. Everyone in the budget can see, add and edit everything in it.</p>`],
+  [html`Can I have more than one budget?`, html`
+    <p>Yes. Tap <b>+ New budget</b> in <b>Settings → Sharing & budgets</b>. To switch, tap the budget name at the top of the screen. Each budget has its own entries, categories, people and ${HE_MAASER}, and people only see the budgets they're in.</p>`],
+  [html`How do I put the app on my phone?`, html`
+    <p><b>iPhone:</b> open the site in Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>.</p>
+    <p><b>Android:</b> open it in Chrome, tap <b>⋮</b>, then <b>Add to Home screen</b> or <b>Install app</b>.</p>`],
+  [html`Who made Budget Up?`, html`
+    <p>Budget Up was made by Eli Marchant, with help from Claude, as a simple way to keep a shared household budget. Have an idea or found a problem? Let me know: <a href="mailto:eli.marchant@gmail.com">eli.marchant@gmail.com</a></p>`],
+];
 
+function viewHelp(el) {
+  render(el, html`${back()}<div class="page-head"><h1>Help</h1></div>
+    <div class="card" style="overflow:hidden">${HELP.map(([q, a]) => html`<details class="qa">
+      <summary class="row-link"><span>${q}</span><span class="chev">›</span></summary><div class="answer">${a}</div></details>`)}</div>`);
+  el.onclick = null;
+}

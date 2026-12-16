@@ -207,6 +207,15 @@ main { width: 100%; max-width: 720px; margin: 0 auto; padding: 16px 16px calc(en
 .row-link { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; border: 0; background: var(--card); padding: 14px 16px; text-align: left; border-top: 1px solid var(--line); font-weight: 600; }
 .row-link:first-child { border-top: 0; }
 .row-link .chev { color: var(--muted); }
+.qa + .qa { border-top: 1px solid var(--line); }
+.qa summary { cursor: pointer; list-style: none; }
+.qa summary::-webkit-details-marker { display: none; }
+.qa .chev { transition: transform .15s; }
+.qa[open] .chev { transform: rotate(90deg); }
+.qa .answer { padding: 0 16px 14px; line-height: 1.5; }
+.qa .answer p { margin: 0 0 10px; }
+.qa .answer p:last-child { margin-bottom: 0; }
+.qa .answer a { color: var(--balance); overflow-wrap: anywhere; }
 .table { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .table th { text-align: right; font-size: .7rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 10px 12px; font-weight: 800; }
 .table th:first-child, .table td:first-child { text-align: left; }
