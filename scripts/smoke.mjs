@@ -1,9 +1,13 @@
-// End-to-end API smoke test. Usage: node scripts/smoke.mjs [baseUrl]   (needs a running `wrangler dev`)
+// End-to-end API smoke test. Usage: node scripts/smoke.mjs [baseUrl]   (needs a running `wrangler dev`, or the staging site)
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { otpHash } from '../src/lib.js';
 
 const BASE = process.argv[2] || 'http://127.0.0.1:8787';
+const STAGING = new URL(BASE).hostname.startsWith('budget-up-staging.');
+// It makes fake users, so it must never run on the live app.
+if (!STAGING && !['localhost', '127.0.0.1'].includes(new URL(BASE).hostname)) throw new Error('Only for this computer or the staging site');
+const DB = STAGING ? ['budget-up-staging', '--remote', '--env', 'staging'] : ['budget-up', '--local'];
 const sfx = Math.random().toString(36).slice(2, 7);
 
 class Client {
@@ -126,11 +130,11 @@ assert.equal((await eli.call('PATCH', '/api/me', { email_day: 32 }, { raw: true 
 await eli.call('POST', '/api/me/password', { current: 'password123', next: 'newpassword456' });
 await new Client().call('POST', '/api/login', { username: 'eli_' + sfx, password: 'newpassword456' }); log('password change');
 
-// forgot password (email OTP). Email isn't configured locally, so we plant a known code for the test.
+// forgot password (email OTP). Email isn't configured locally or on staging, so we plant a known code for the test.
 const reset = new Client(), uname = 'eli_' + sfx, eliId = r.user.id;
 const plant = (code, { expires = Date.now() + 600000 } = {}) => {
   const hash = otpHash(eliId, code);
-  return hash.then((h) => execFileSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'budget-up', '--local', '--command',
+  return hash.then((h) => execFileSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', ...DB, '--command',
     `INSERT OR REPLACE INTO password_resets (user_id,code_hash,expires_at,attempts,sent_at,window_start,sent_count) VALUES ('${eliId}','${h}',${expires},0,${Date.now()},${Date.now()},1)`],
     { stdio: 'pipe' }));
 };

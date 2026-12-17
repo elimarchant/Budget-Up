@@ -23,5 +23,21 @@
   "triggers": { "crons": ["0 5 * * *"] },
   "vars": {
     "MAIL_FROM": "Budget Up <onboarding@resend.dev>"
+  },
+  // The staging site: same code, its own database, no daily job, and no email passwords, so it can't email anyone.
+  "env": {
+    "staging": {
+      "name": "budget-up-staging",
+      "triggers": { "crons": [] },
+      "vars": { "MAIL_FROM": "Budget Up Staging <staging@example.test>" },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "budget-up-staging",
+          "database_id": "03c3337f-429c-4111-871c-eb1d71eb8a36",
+          "migrations_dir": "migrations"
+        }
+      ]
+    }
   }
 }

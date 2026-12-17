@@ -47,7 +47,24 @@ npm test                # unit tests
 node scripts/smoke.mjs  # end-to-end API test against the running dev server
 ```
 
-## Deploy (Cloudflare)
+## How a change goes live
+
+Nobody pushes to `main` directly; GitHub refuses it. Every change takes the same road:
+
+1. **Branch**: `git switch -c fix/short-name`, make the change and its tests, commit, `git push -u origin HEAD`.
+2. **Pull request**: `gh pr create`. GitHub runs **Tests** (everything in `test/` and `test-env/`), then **Staging** puts the
+   version on <https://budget-up-staging.budget-up.workers.dev>, checks it there and empties the staging database.
+3. **Fix and repeat**: if a check fails or a review comment is open, the merge button is locked. Commit the fix to the same
+   branch and push; the same pull request updates and everything runs again.
+4. **Merge**: `gh pr merge --squash`, once everything is green.
+5. **Production**: the merge updates the live database and app by itself. See the **Actions** tab.
+
+Staging has its own database and no email passwords, so it can't touch real data or email anyone. If a live version is bad, use
+**Revert** on its pull request; that makes a new pull request which undoes it. Database migrations are not undone.
+
+## Deploy by hand (Cloudflare)
+
+Only for the first setup or an emergency.
 
 ```bash
 npx wrangler login
