@@ -1,0 +1,12 @@
+{
+  "name": "budget-up-test-env",
+  "private": true,
+  "type": "module",
+  "description": "Isolated test copy of Budget Up: own database, fake email, fake users. Never deployed.",
+  "scripts": {
+    "sync": "node scripts/sync.mjs",
+    "start": "node scripts/start.mjs",
+    "seed": "node scripts/seed.mjs",
+    "test": "node scripts/test.mjs"
+  }
+}
