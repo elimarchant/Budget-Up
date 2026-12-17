@@ -9,7 +9,9 @@ permissions:
 jobs:
   tests:
     name: Tests
-    runs-on: ubuntu-latest
+    # Windows with Edge, where the screen tests were written. On Linux the pages are laid out slightly differently and six of them fail.
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
     timeout-minutes: 25
     concurrency: { group: "tests-${{ github.ref }}", cancel-in-progress: true }
     steps:
