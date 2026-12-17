@@ -8,7 +8,11 @@
     "dev": "wrangler dev",
     "db:local": "wrangler d1 migrations apply budget-up --local",
     "db:remote": "wrangler d1 migrations apply budget-up --remote",
-    "deploy": "wrangler deploy",
+    "deploy": "wrangler deploy --env=\"\"",
+    "staging:db": "wrangler d1 migrations apply budget-up-staging --remote --env staging",
+    "staging:deploy": "wrangler deploy --env staging",
+    "staging:check": "node scripts/smoke.mjs https://budget-up-staging.budget-up.workers.dev",
+    "staging:reset": "wrangler d1 execute budget-up-staging --remote --env staging --yes --file scripts/reset-staging.sql",
     "icons": "node scripts/make-icons.mjs",
     "test": "node --test \"test/*.test.js\""
   },

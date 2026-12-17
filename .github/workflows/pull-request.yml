@@ -1,0 +1,58 @@
+# Runs on every pull request into main. "Tests" and "Staging" must both pass before it can be merged.
+name: Pull request
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency: { group: "tests-${{ github.ref }}", cancel-in-progress: true }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: The test copy matches the real app
+        run: |
+          npm --prefix test-env run sync -- --force
+          if [ -n "$(git status --porcelain test-env/app)" ]; then
+            git status --short test-env/app
+            echo "::error::test-env/app is different from the real app. Run 'npm run sync -- --force' in test-env and commit."
+            exit 1
+          fi
+      - name: All tests (server and screen)
+        run: npm --prefix test-env test
+
+  # Puts this version on the staging site, checks it there, then empties the staging database.
+  # Off until the repository variable CLOUDFLARE_READY is "true" (it needs the secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID).
+  staging:
+    name: Staging
+    needs: tests
+    if: vars.CLOUDFLARE_READY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # There is one staging site, so pull requests take turns.
+    concurrency: { group: staging, cancel-in-progress: false }
+    environment: { name: staging, url: "https://budget-up-staging.budget-up.workers.dev" }
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run staging:db
+      - run: npm run staging:deploy
+      - name: Check the live staging site
+        run: npm run staging:check
+      - name: Empty the staging database
+        if: always()
+        run: npm run staging:reset
