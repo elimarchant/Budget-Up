@@ -668,6 +668,9 @@ route('DELETE', '/api/maaser/gives/:gid', async (c) => {
   return json(await maaserPayload(c.env, g.ledger_id));
 });
 
+// ---- is the app working? (used after every deployment)
+route('GET', '/api/health', async () => json({ ok: true }));
+
 // ---------------------------------------------------------------- entry points
 async function handle(req, env) {
   const url = new URL(req.url);

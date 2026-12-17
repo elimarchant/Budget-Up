@@ -187,3 +187,10 @@ test('resetting a forgotten password logs out every other device', async () => {
   assert.equal((await phone.call('GET', '/api/me')).user, null);
   assert.ok((await laptop.call('GET', '/api/me')).user);
 });
+
+// Anyone can ask whether the app is working, without logging in.
+test('the health check answers without a login', async () => {
+  const { status, data } = await anon().raw('GET', '/api/health');
+  assert.equal(status, 200);
+  assert.equal(data.ok, true);
+});
