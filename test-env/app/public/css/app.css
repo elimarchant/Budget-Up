@@ -317,4 +317,19 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand-2); box-sh
 .spinner::after { content: ""; width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--brand-2); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 :focus-visible { outline: 2px solid var(--brand-2); outline-offset: 2px; }
+
+/* ---------- light mode (Settings): light blue, softer green and red, black text. Wins over the device's dark mode. ---------- */
+:root[data-theme="light"] {
+  --bg: #e3f2ff; --card: #ffffff; --ink: #000000; --muted: #2f3d4c; --line: #cfe4f7; --soft: #eef7ff;
+  --brand: #a9d8ff; --brand-2: #1f78d1; --income: #2c9467; --income-bg: #e2f6ec; --expense: #cf5359; --expense-bg: #ffeaea;
+  --balance: #1f78d1; --maaser: #7a62d9; --maaser-bg: #f0ecff;
+  --shadow: 0 1px 2px rgba(40, 100, 160, .08), 0 6px 18px rgba(40, 100, 160, .10);
+  color-scheme: light;
+}
+[data-theme="light"] :is(.topbar, .brand, .who, .drawer .brand, .big-action, .maaser-card) { color: #000; }
+[data-theme="light"] .who { background: rgba(255, 255, 255, .5); }
+[data-theme="light"] .big-action.income { background: linear-gradient(160deg, #a8e6c6, #86d6ad); }
+[data-theme="light"] .big-action.expense { background: linear-gradient(160deg, #ffc0c0, #f7a3a5); }
+[data-theme="light"] .maaser-card { background: linear-gradient(160deg, #d6ccff, #bfb1fa); }
+[data-theme="light"] .maaser-card.covered { background: linear-gradient(160deg, #b5ebd0, #95dcb8); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

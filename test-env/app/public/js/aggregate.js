@@ -115,7 +115,7 @@ export function computeMaaser({ incomes, gives, today, ledgerMonth, rates = [] }
     const month = addMonths(start, i);
     const income = inc.get(month) || 0, g = giv.get(month) || 0, pct = maaserPctFor(rates, month);
     const o = Math.round(income * pct / 100);
-    balance += o - g; totalIncome += income; owed += o; given += g;
+    balance += o + g; totalIncome += income; owed += o; given += g;
     all.push({ month, income, pct, owed: o, given: g, balance });
   }
   const shown = all.slice(-12);

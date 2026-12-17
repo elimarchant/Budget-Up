@@ -54,6 +54,13 @@ export function dayHeading(date) {
   return `${wd}, ${d} ${MONTH_NAMES[m - 1]}`;
 }
 
+// ---------- light mode: remembered on this device; index.html turns it on before the first paint ----------
+export const isLight = () => document.documentElement.dataset.theme === 'light';
+export function setLight(on) {
+  if (on) document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
+  try { if (on) localStorage.setItem('bu_light', '1'); else localStorage.removeItem('bu_light'); } catch { /* storage is off */ }
+}
+
 // ---------- toast ----------
 let toastTimer;
 export function toast(message, isError = false) {
