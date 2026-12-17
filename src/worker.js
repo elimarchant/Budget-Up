@@ -106,7 +106,8 @@ async function checkCategory(env, ledgerId, categoryId) {
 }
 
 const txSelect = `SELECT t.id,t.type,t.amount,t.category_id,t.comment,t.date,t.default_id,t.created_at,
-  u.display_name AS created_by_name FROM transactions t LEFT JOIN users u ON u.id=t.created_by`;
+  u.display_name AS created_by_name,t.updated_by,e.display_name AS updated_by_name
+  FROM transactions t LEFT JOIN users u ON u.id=t.created_by LEFT JOIN users e ON e.id=t.updated_by`;
 
 // ---------------------------------------------------------------- handlers
 const routes = [];
@@ -517,21 +518,46 @@ route('POST', '/api/ledgers/:id/transactions', async (c) => {
   return json({ transaction: await first(c.env, `${txSelect} WHERE t.id=?`, id) });
 });
 
+/** The error for an entry that is no longer there. Names who deleted it, but only to people in that budget. */
+async function entryGone(env, id, userId) {
+  const d = await first(env, `SELECT d.deleted_by,u.display_name FROM deleted_entries d JOIN users u ON u.id=d.deleted_by
+    JOIN members m ON m.ledger_id=d.ledger_id AND m.user_id=? WHERE d.id=?`, userId, id);
+  if (!d) return new HttpError(404, 'This entry was already deleted.');
+  return new HttpError(404, `${d.deleted_by === userId ? 'You' : d.display_name} already deleted this entry.`);
+}
+const plain = (v) => (typeof v === 'string' || typeof v === 'number' ? v : null);
+
 route('PATCH', '/api/transactions/:tid', async (c) => {
   const ex = await first(c.env, 'SELECT * FROM transactions WHERE id=?', c.params.tid);
-  if (!ex) throw new HttpError(404, 'Entry not found');
+  if (!ex) throw await entryGone(c.env, c.params.tid, c.user.id);
   await requireMember(c.env, ex.ledger_id, c.user.id);
   const t = await readTx(c, ex.ledger_id, ex);
-  await run(c.env, 'UPDATE transactions SET amount=?, category_id=?, comment=?, date=? WHERE id=?',
-    t.amount, t.categoryId, t.comment, t.date, ex.id);
-  return json({ transaction: await first(c.env, `${txSelect} WHERE t.id=?`, ex.id) });
+  // `was` is the entry as this person saw it. If someone else changed it meanwhile, nothing is saved and they get to choose.
+  const was = c.body.was && typeof c.body.was === 'object' ? c.body.was : ex;
+  const saved = await run(c.env, `UPDATE transactions SET amount=?, category_id=?, comment=?, date=?, updated_by=?
+    WHERE id=? AND amount=? AND category_id IS ? AND comment=? AND date=?`,
+    t.amount, t.categoryId, t.comment, t.date, c.user.id, ex.id, ...[was.amount, was.category_id, was.comment, was.date].map(plain));
+  const transaction = await first(c.env, `${txSelect} WHERE t.id=?`, ex.id);
+  if (!transaction) throw await entryGone(c.env, ex.id, c.user.id);
+  const asWanted = transaction.amount === t.amount && transaction.category_id === t.categoryId
+    && transaction.comment === t.comment && transaction.date === t.date;
+  if (!saved.meta.changes && !asWanted) {
+    const who = transaction.updated_by === c.user.id ? 'You changed this entry somewhere else' : 'Someone else changed this entry';
+    return json({ error: `${who} while you were editing it.`, transaction }, 409);
+  }
+  return json({ transaction });
 });
 
 route('DELETE', '/api/transactions/:tid', async (c) => {
   const ex = await first(c.env, 'SELECT ledger_id FROM transactions WHERE id=?', c.params.tid);
-  if (!ex) throw new HttpError(404, 'Entry not found');
+  if (!ex) throw await entryGone(c.env, c.params.tid, c.user.id);
   await requireMember(c.env, ex.ledger_id, c.user.id);
-  await run(c.env, 'DELETE FROM transactions WHERE id=?', c.params.tid);
+  const [, gone] = await env_batch(c.env, [
+    stmt(c.env, `INSERT OR IGNORE INTO deleted_entries (id,ledger_id,deleted_by,deleted_at)
+      SELECT id,ledger_id,?,? FROM transactions WHERE id=?`, c.user.id, nowIso(), c.params.tid),
+    stmt(c.env, 'DELETE FROM transactions WHERE id=?', c.params.tid),
+  ]);
+  if (!gone.meta.changes) throw await entryGone(c.env, c.params.tid, c.user.id);
   return json({ ok: true });
 });
 

@@ -57,6 +57,7 @@ A user can belong to **several completely separate budgets**, for example *"Eli'
 - There is no view-only role: everyone invited gets **full access** (by design).
 - Everyone in a budget can see, add, edit and delete entries and categories. The **owner** (creator) can additionally rename or delete the budget and remove people. Members can leave.
 - Invite links can be revoked. Removing someone from a budget also cancels its open links. Each entry records **who added it**.
+- **Two people editing the same entry**: the first save is kept. The second person is told who changed it and to what, and chooses whose version to keep. If the entry was deleted meanwhile, they are told who deleted it.
 - Non-members cannot see or fetch a budget's data at all.
 
 ## 5. Main screen

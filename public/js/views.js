@@ -79,7 +79,10 @@ export async function openEntrySheet({ type, tx } = {}) {
   const kind = tx ? tx.type : type;
   const isExp = kind === 'expense';
   const amountVal = tx ? String(tx.amount / 100) : '';
+  let seen = tx; // the entry as this person last saw it
+  let stale = false; // someone else changed or deleted it: refresh the page behind when this closes
   openSheet({
+    onClose() { if (stale) { stale = false; clearCache(); rerender(); } },
     title: editing ? (isExp ? 'Edit expense' : 'Edit income') : (isExp ? 'Add expense' : 'Add income'),
     body: html`<form novalidate>
       <div class="form-error hidden"></div>
@@ -101,15 +104,28 @@ export async function openEntrySheet({ type, tx } = {}) {
         if (isExp) body.category_id = (form.querySelector('input[name=category]:checked') || {}).value;
         if (isExp && !body.category_id) { err.textContent = 'Pick a category'; err.classList.remove('hidden'); return; }
         withBusy(form.querySelector('[type=submit]'), async () => {
-          if (editing) await patch(`/api/transactions/${tx.id}`, body);
-          else await post(`/api/ledgers/${S.ledgerId}/transactions`, { ...body, type: kind });
-          clearCache(); close(); toast(editing ? 'Saved' : isExp ? 'Expense added' : 'Income added'); rerender();
+          if (editing) {
+            const { amount, category_id, comment, date } = seen;
+            try { await patch(`/api/transactions/${tx.id}`, { ...body, was: { amount, category_id, comment, date } }); } catch (e2) {
+              if (e2.status === 404) { stale = true; close(); toast(e2.message, true); return; }
+              if (e2.status !== 409 || !e2.data.transaction) throw e2;
+              stale = true; seen = e2.data.transaction;
+              const { day, mon } = dayParts(seen.date);
+              const now = [`₪${fmtAmount(seen.amount)}`, isExp && catLabel(seen.category_id), seen.comment, `${day} ${mon}`].filter(Boolean).join(' · ');
+              const who = seen.updated_by === S.user.id ? 'You' : seen.updated_by_name;
+              throw new Error(`${e2.message}\n${who ? `${who} changed it to` : 'It is now'}: ${now}\nTap Save to use yours instead, or ✕ to keep theirs.`);
+            }
+          } else await post(`/api/ledgers/${S.ledgerId}/transactions`, { ...body, type: kind });
+          stale = false; clearCache(); close(); toast(editing ? 'Saved' : isExp ? 'Expense added' : 'Income added'); rerender();
         }, err);
       };
       const delBtn = el.querySelector('[data-del]');
       if (delBtn) delBtn.onclick = async () => {
         if (!(await confirmSheet({ title: 'Delete this entry?', message: 'This cannot be undone.' }))) return;
-        try { await del(`/api/transactions/${tx.id}`); clearCache(); close(); toast('Deleted'); rerender(); } catch (e2) { toast(e2.message, true); }
+        try { await del(`/api/transactions/${tx.id}`); clearCache(); stale = false; close(); toast('Deleted'); rerender(); } catch (e2) {
+          if (e2.status === 404) { stale = true; close(); }
+          toast(e2.message, true);
+        }
       };
     },
   });

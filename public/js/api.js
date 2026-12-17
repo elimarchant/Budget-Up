@@ -3,7 +3,7 @@ let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
 
 export class ApiError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
+  constructor(message, status, data = {}) { super(message); this.status = status; this.data = data; }
 }
 
 export async function api(method, path, body) {
@@ -22,7 +22,7 @@ export async function api(method, path, body) {
   try { data = await res.json(); } catch { /* empty body */ }
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/api/login') && !path.startsWith('/api/signup')) onUnauthorized();
-    throw new ApiError(data.error || 'Something went wrong. Please try again.', res.status);
+    throw new ApiError(data.error || 'Something went wrong. Please try again.', res.status, data);
   }
   return data;
 }
