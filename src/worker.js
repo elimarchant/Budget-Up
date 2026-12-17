@@ -669,7 +669,7 @@ route('DELETE', '/api/maaser/gives/:gid', async (c) => {
 });
 
 // ---- is the app working? (used after every deployment)
-route('GET', '/api/health', async () => json({ ok: true }));
+route('GET', '/api/health', async () => json({ ok: true }), { auth: false });
 
 // ---------------------------------------------------------------- entry points
 async function handle(req, env) {
