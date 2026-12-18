@@ -1,7 +1,7 @@
 // Settings: categories, default (recurring) items, sharing & budgets, account, help. Also the budget switcher.
 import { S, ledger, setLedger, clearCache } from './state.js';
 import { get, post, patch, del } from './api.js';
-import { html, render, ut, money, openSheet, confirmSheet, toast, withBusy, HE_MAASER } from './ui.js';
+import { html, render, ut, money, openSheet, confirmSheet, toast, withBusy, HE_MAASER, isLight, setLight } from './ui.js';
 import { loadCategories, categoryPicker, catLabel } from './views.js';
 import { monthLabel } from './aggregate.js';
 
@@ -76,7 +76,11 @@ export async function viewSettings(el, sub) {
       ${row('#/settings/maaser', '🤲', HE_MAASER, 'Turn on or off, and choose the percentage')}
       ${row('#/settings/account', '👤', 'Account', 'Your name, email, monthly summary, password')}
       ${row('#/settings/help', '❓', 'Help', 'How everything works')}
+    </div>
+    <div class="card pad" style="margin-top:14px">
+      <label class="toggle" style="padding:0"><span>☀️ Light mode<br><span class="muted small" style="font-weight:500">Bright, light blue colors on this device</span></span><input type="checkbox" id="light" ${isLight() ? 'checked' : ''}></label>
     </div>`);
+  el.querySelector('#light').onchange = (e) => setLight(e.target.checked);
   el.onclick = null;
 }
 

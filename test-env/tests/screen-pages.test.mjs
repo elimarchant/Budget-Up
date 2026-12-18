@@ -237,3 +237,35 @@ test('every Settings page opens, and Help questions open and close', async () =>
   await p.click('details summary');
   assert.equal(await opened(), 0);
 });
+
+// Light mode turns the page light blue with black words, is still on after a reload, and can be turned off again.
+test('light mode: turns on, stays on after a reload, and turns off', async () => {
+  const p = await open('dana');
+  const colors = () => p.run(() => { const s = getComputedStyle(document.body); return [s.backgroundColor, s.color]; });
+  const normal = await colors(), light = ['rgb(227, 242, 255)', 'rgb(0, 0, 0)'];
+  assert.notDeepEqual(normal, light);
+  await go(p, 'settings');
+  await p.click('#light');
+  assert.deepEqual(await colors(), light);
+  await p.reload();
+  assert.deepEqual(await colors(), light, 'still on after a reload');
+  assert.equal(await p.value('#light'), true, 'the switch shows it is on');
+  await p.click('#light');
+  assert.deepEqual(await colors(), normal);
+  await p.reload();
+  assert.deepEqual(await colors(), normal, 'still off after a reload');
+});
+
+// On a phone that is in dark mode the app is dark, and light mode still makes it bright with black words.
+test('light mode wins over a phone that is in dark mode', async () => {
+  const p = await open('dana');
+  await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+  const colors = () => p.run(() => { const s = getComputedStyle(document.body); return [s.backgroundColor, s.color]; });
+  assert.deepEqual(await colors(), ['rgb(14, 20, 34)', 'rgb(238, 242, 250)'], 'dark to begin with');
+  await go(p, 'settings');
+  await p.click('#light');
+  assert.deepEqual(await colors(), ['rgb(227, 242, 255)', 'rgb(0, 0, 0)']);
+  await go(p, 'home');
+  assert.deepEqual(await p.run(() => ['.topbar', '.big-action.income', '.big-action.expense'].map((q) => getComputedStyle(document.querySelector(q)).color)),
+    Array(3).fill('rgb(0, 0, 0)'), 'words on the top bar and the big buttons are black');
+});
