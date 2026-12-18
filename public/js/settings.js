@@ -78,7 +78,7 @@ export async function viewSettings(el, sub) {
       ${row('#/settings/help', '❓', 'Help', 'How everything works')}
     </div>
     <div class="card pad" style="margin-top:14px">
-      <label class="toggle" style="padding:0"><span>☀️ Light mode<br><span class="muted small" style="font-weight:500">Brigth, light blue colors on this device</span></span><input type="checkbox" id="light" ${isLight() ? 'checked' : ''}></label>
+      <label class="toggle" style="padding:0"><span>☀️ Light mode<br><span class="muted small" style="font-weight:500">Bright, light blue colors on this device</span></span><input type="checkbox" id="light" ${isLight() ? 'checked' : ''}></label>
     </div>`);
   el.querySelector('#light').onchange = (e) => setLight(e.target.checked);
   el.onclick = null;

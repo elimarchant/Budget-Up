@@ -212,7 +212,7 @@ export async function viewView(el) {
     const expTotal = sumBy(expShown, 'expense');
     const incTotal = sumBy(inc, 'income');
     const tiles = v.show === 'all'
-      ? [['Income', money(incTotal, 'income')], ['Spent', money(expTotal, 'expense')], ['Balance', money(incTotal + expTotal, 'balance')]]
+      ? [['Income', money(incTotal, 'income')], ['Spent', money(expTotal, 'expense')], ['Balance', money(incTotal - expTotal, 'balance')]]
       : v.show === 'income' ? [['Income', money(incTotal, 'income')]] : [['Spent', money(expTotal, 'expense')]];
 
     const catRow = (c) => {
